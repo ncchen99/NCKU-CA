@@ -45,7 +45,7 @@ export function CmsMarkdownWithTocClient({ html, toc }: CmsMarkdownWithTocClient
             await navigator.clipboard.writeText(sectionUrl);
             toast("已經複製此連結", "success");
         } catch {
-            toast("已經複製此連結", "success");
+            // 剪貼簿權限被拒時，網址列已更新為段落連結，不顯示誤導訊息
         }
     }, []);
 
@@ -95,16 +95,13 @@ export function CmsMarkdownWithTocClient({ html, toc }: CmsMarkdownWithTocClient
                 />
             </div>
 
-            <nav className="hidden w-56 shrink-0 lg:block">
-                <div className="sticky top-20">
-                    <h2 className="font-mono text-[11px] font-semibold uppercase tracking-wide text-neutral-950">
-                        目錄
-                    </h2>
-                    {toc.length === 0 ? (
-                        <p className="mt-4 text-[13px] text-neutral-500">
-                            請在內容中使用 ##、### 標題以產生目錄。
-                        </p>
-                    ) : (
+            {/* 沒有 ##、### 標題時不顯示目錄區塊，內文可使用完整寬度 */}
+            {toc.length > 0 && (
+                <nav aria-label="目錄" className="hidden w-56 shrink-0 lg:block">
+                    <div className="sticky top-20">
+                        <h2 className="font-mono text-[11px] font-semibold uppercase tracking-wide text-neutral-950">
+                            目錄
+                        </h2>
                         <ul className="mt-4 flex flex-col gap-1">
                             {toc.map((item) => (
                                 <li key={`${item.id}-${item.text}`}>
@@ -122,9 +119,9 @@ export function CmsMarkdownWithTocClient({ html, toc }: CmsMarkdownWithTocClient
                                 </li>
                             ))}
                         </ul>
-                    )}
-                </div>
-            </nav>
+                    </div>
+                </nav>
+            )}
         </div>
     );
 }

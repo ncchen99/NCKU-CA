@@ -24,6 +24,7 @@ import {
   TableCellsIcon,
 } from "@heroicons/react/20/solid";
 import { uploadAdminImage } from "@/lib/admin-image-upload";
+import { rehypeTableLayout } from "@/lib/rehype-table-layout";
 
 interface MarkdownEditorProps {
   value: string;
@@ -50,6 +51,7 @@ const processor = unified()
       },
     },
   )
+  .use(rehypeTableLayout)
   .use(rehypeStringify);
 
 export function MarkdownEditor({

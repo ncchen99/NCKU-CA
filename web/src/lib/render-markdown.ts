@@ -7,6 +7,7 @@ import rehypeSlug from "rehype-slug";
 import rehypeAutolinkHeadings from "rehype-autolink-headings";
 import rehypeStringify from "rehype-stringify";
 import type { Schema } from "hast-util-sanitize";
+import { rehypeTableLayout } from "@/lib/rehype-table-layout";
 
 const markdownSanitizeSchema: Schema = {
   ...defaultSchema,
@@ -33,12 +34,10 @@ export async function renderMarkdownToHtml(markdown: string): Promise<string> {
       properties: { className: ["anchor-link"] },
     })
     .use(rehypeSanitize, markdownSanitizeSchema)
+    // 表格包進可橫向捲動的容器，短欄位不換行（需在 sanitize 之後）
+    .use(rehypeTableLayout)
     .use(rehypeStringify)
     .process(markdown);
 
-  const html = String(file);
-  // Wrap table element in a scroll container for mobile responsiveness
-  return html
-    .replace(/<table([\s>])/g, '<div class="table-wrapper"><table$1')
-    .replace(/<\/table>/g, "</table></div>");
+  return String(file);
 }

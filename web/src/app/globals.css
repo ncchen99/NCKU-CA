@@ -212,6 +212,12 @@ a {
   border-bottom: none;
 }
 
+/* 短欄位（如「性質」「社團」）整欄不換行，避免被長文字欄擠成一字一行 */
+.cms-markdown .table-wrapper .cell-nowrap {
+  white-space: nowrap;
+  word-break: keep-all;
+}
+
 .cms-markdown .table-wrapper th {
   background: var(--color-neutral-50);
   font-weight: 600;
