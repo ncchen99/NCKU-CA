@@ -2,6 +2,7 @@ import Link from "next/link";
 import { SectionHeading, ViewAllLink } from "@/components/ui/section-heading";
 import { getPublishedPosts } from "@/lib/firestore/posts";
 import { anyTimestampToDate } from "@/lib/datetime";
+import { markdownToDescription } from "@/lib/seo";
 
 function GhostTag({ children }: { children: React.ReactNode }) {
   return (
@@ -40,9 +41,7 @@ async function ActivityPreviewSection() {
           : "—",
         title: p.title,
         excerpt:
-          p.content_markdown
-            ?.substring(0, 120)
-            ?.replace(/[#*_>\-\[\]`]/g, "") ?? "",
+          markdownToDescription(p.content_markdown, 120),
         cover_image_url: p.cover_image_url || null,
       };
     });
@@ -108,6 +107,8 @@ async function ActivityPreviewSection() {
                     <img
                       src={featured.cover_image_url}
                       alt={featured.title}
+                      loading="lazy"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                   ) : (
@@ -150,6 +151,8 @@ async function ActivityPreviewSection() {
                         <img
                           src={item.cover_image_url}
                           alt={item.title}
+                          loading="lazy"
+                          decoding="async"
                           className="absolute inset-0 h-full w-full object-cover"
                         />
                       ) : (

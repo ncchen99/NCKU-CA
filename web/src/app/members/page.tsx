@@ -2,18 +2,17 @@ import type { Metadata } from "next";
 import { PublicLayout } from "@/components/layout/public-layout";
 import { CmsMarkdownWithToc } from "@/components/public/cms-markdown-with-toc";
 import { getSiteContent } from "@/lib/firestore/site-content";
+import { buildPageMetadata } from "@/lib/seo";
  
 export const revalidate = 31_536_000;
  
-export const metadata: Metadata = {
+export const metadata: Metadata = buildPageMetadata({
   title: "幹部成員",
   description:
     "國立成功大學社團聯合會現任幹部成員介紹，包含會長、副會長及各部門部長。",
-  openGraph: {
-    title: "幹部成員 | 成大社聯會",
-    description: "成大社聯會現任幹部團隊介紹。",
-  },
-};
+  path: "/members",
+  ogSubtitle: "幹部成員",
+});
 
 interface Member {
   name: string;

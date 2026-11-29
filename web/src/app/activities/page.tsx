@@ -1,9 +1,18 @@
+import type { Metadata } from "next";
+import { buildPageMetadata, markdownToDescription } from "@/lib/seo";
 import { PublicLayout } from "@/components/layout/public-layout";
 import { DEFAULT_PRIMARY_TAG, getPrimaryPostTag, getPublishedPosts } from "@/lib/firestore/posts";
 import { anyTimestampToDate } from "@/lib/datetime";
 import { PostListing } from "@/components/public/post-listing";
 
 export const revalidate = 31_536_000;
+
+export const metadata: Metadata = buildPageMetadata({
+  title: "活動回顧",
+  description: "成大社聯會社團博覽會、代表大會、講座等活動回顧與紀錄。",
+  path: "/activities",
+  ogSubtitle: "活動回顧",
+});
 
 interface PostItem {
     id: string;
@@ -34,7 +43,7 @@ export default async function ActivitiesPage() {
                 tags: Array.isArray(post.tags) ? post.tags.map((t) => String(t)) : [],
                 primary_tag: getPrimaryPostTag(post.tags, DEFAULT_PRIMARY_TAG),
                 excerpt:
-                    post.content_markdown?.substring(0, 120)?.replace(/[#*_>\-\[\]`]/g, "") ?? "",
+                    markdownToDescription(post.content_markdown, 120),
                 cover_image_url: post.cover_image_url ?? null,
                 published_at_display: publishedAt
                     ? publishedAt.toLocaleDateString("zh-TW", {

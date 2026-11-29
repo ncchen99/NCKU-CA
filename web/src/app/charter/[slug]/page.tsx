@@ -9,7 +9,7 @@ import {
   CHARTER_NAV_LABEL,
   type CharterDocumentSlug,
 } from "@/lib/charter-documents";
-import { buildOgImageUrl } from "@/lib/seo";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const revalidate = 31_536_000;
 export const dynamicParams = false;
@@ -32,29 +32,13 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const doc = CHARTER_DOCUMENTS.find((d) => d.slug === slug)!;
   const content = await getSiteContent(slug);
   const pageTitle = content?.title ?? doc.title;
-  const ogImage = buildOgImageUrl({
-    title: pageTitle,
-    subtitle: CHARTER_NAV_LABEL,
-    path: canonicalPath,
-  });
 
-  return {
+  return buildPageMetadata({
     title: pageTitle,
     description: doc.description,
-    alternates: {
-      canonical: canonicalPath,
-    },
-    openGraph: {
-      title: `${pageTitle} | 成大社聯會`,
-      description: doc.description,
-      url: canonicalPath,
-      images: [ogImage],
-    },
-    twitter: {
-      card: "summary_large_image",
-      images: [ogImage],
-    },
-  };
+    path: canonicalPath,
+    ogSubtitle: CHARTER_NAV_LABEL,
+  });
 }
 
 export default async function CharterDocumentPage({ params }: Props) {

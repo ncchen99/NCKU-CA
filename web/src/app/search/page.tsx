@@ -1,18 +1,15 @@
 import type { Metadata } from "next";
 import { PublicLayout } from "@/components/layout/public-layout";
+import { buildPageMetadata } from "@/lib/seo";
 import { SearchPageClient } from "@/components/search/search-page-client";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildPageMetadata({
   title: "搜尋",
   description: "搜尋成大社聯會的最新消息、活動回顧、法規條文與表單。",
-  alternates: {
-    canonical: "/search",
-  },
-  robots: {
-    index: false,
-    follow: true,
-  },
-};
+  path: "/search",
+  ogSubtitle: "全站搜尋",
+  noIndex: true,
+});
 
 type Props = { searchParams: Promise<{ q?: string | string[] }> };
 

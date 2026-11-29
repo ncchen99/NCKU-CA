@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { PublicLayout } from "@/components/layout/public-layout";
 import { getPublicFormById, getPublicFormIds } from "@/lib/firestore/forms";
 import { anyTimestampToDate, formatDateTimeZhTW } from "@/lib/datetime";
-import { buildOgImageUrl } from "@/lib/seo";
+import { buildPageMetadata, markdownToDescription } from "@/lib/seo";
 import { ArrowLongLeftIcon } from "@heroicons/react/20/solid";
 import { FormClient } from "./form-client";
 
@@ -27,33 +27,19 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const canonicalPath = `/forms/${form_id}`;
   try {
     const form = await getPublicFormById(form_id);
-    if (!form) return { title: "表單未找到" };
-    const description = form.description?.substring(0, 160) ?? "社聯會線上表單";
-    const ogImage = buildOgImageUrl({
-      title: form.title,
-      subtitle: "線上表單",
-      path: canonicalPath,
-    });
+    if (!form) return { title: "表單未找到", robots: { index: false } };
+    const description = markdownToDescription(form.description, 160) || "社聯會線上表單";
 
-    return {
+    return buildPageMetadata({
       title: form.title,
       description,
-      alternates: {
-        canonical: canonicalPath,
-      },
-      openGraph: {
-        title: `${form.title} | 成大社聯會`,
-        description,
-        url: canonicalPath,
-        images: [ogImage],
-      },
-      twitter: {
-        card: "summary_large_image",
-        images: [ogImage],
-      },
-    };
+      path: canonicalPath,
+      ogSubtitle: "線上表單",
+      // 已關閉的表單保留頁面供查閱，但不需要被搜尋引擎收錄
+      noIndex: form.status !== "open",
+    });
   } catch {
-    return { title: "表單未找到" };
+    return { title: "表單未找到", robots: { index: false } };
   }
 }
 

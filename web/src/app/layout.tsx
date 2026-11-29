@@ -5,7 +5,13 @@ import { SpeedInsights } from "@vercel/speed-insights/next";
 import { AuthProvider } from "@/lib/auth-context";
 import { ProfileCompletionGate } from "@/components/layout/profile-completion-gate";
 import { Toaster } from "@/components/ui/toaster";
-import { buildOgImageUrl, getSiteUrl } from "@/lib/seo";
+import {
+  buildPageMetadata,
+  getSiteUrl,
+  SITE_DESCRIPTION,
+  SITE_NAME,
+  SITE_SHORT_NAME,
+} from "@/lib/seo";
 import "./globals.css";
 
 const inter = Inter({
@@ -18,44 +24,34 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const homeMetadata = buildPageMetadata({
+  title: SITE_NAME,
+  description: SITE_DESCRIPTION,
+  path: "/",
+  ogSubtitle: "NCKU CA 官方平台",
+});
+
+const HOME_TITLE = "成功大學社團聯合會 NCA";
+
 export const metadata: Metadata = {
+  ...homeMetadata,
+  // canonical 由各頁面自行設定；放在 root 會讓沒有設定的頁面全部指向首頁
+  alternates: undefined,
+  openGraph: { ...homeMetadata.openGraph, title: HOME_TITLE },
+  twitter: { ...homeMetadata.twitter, title: HOME_TITLE },
   metadataBase: getSiteUrl(),
+  applicationName: SITE_NAME,
   title: {
-    default: "成功大學社團聯合會 NCA",
-    template: "%s | 成大社聯會",
+    default: HOME_TITLE,
+    template: `%s | ${SITE_SHORT_NAME}`,
   },
-  description:
-    "國立成功大學社團聯合會官方數位平台。提供公告資訊、表單報名、點名管理一站式服務。",
   verification: {
     google: "cd1s498aORyKCK9CyY0iIXUlHAu2eg0GgdHfAi-mNIE",
   },
-  alternates: {
-    canonical: "./",
-  },
-  openGraph: {
-    type: "website",
-    locale: "zh_TW",
-    siteName: "成功大學社團聯合會",
-    images: [
-      {
-        url: buildOgImageUrl({
-          title: "成功大學社團聯合會",
-          subtitle: "NCKU CA 官方平台",
-          path: "/",
-        }),
-        width: 1200,
-        height: 630,
-        alt: "成功大學社團聯合會 NCA",
-      },
-    ],
-  },
-  twitter: {
-    card: "summary_large_image",
-    images: [buildOgImageUrl({
-      title: "成功大學社團聯合會",
-      subtitle: "NCKU CA 官方平台",
-      path: "/",
-    })],
+  formatDetection: {
+    telephone: false,
+    email: false,
+    address: false,
   },
 };
 

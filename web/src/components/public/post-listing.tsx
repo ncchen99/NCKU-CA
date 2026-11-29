@@ -224,7 +224,7 @@ export function PostListing({
                 </div>
             ) : (
                 <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-                    {pagedPosts.map((item) => {
+                    {pagedPosts.map((item, index) => {
                         return (
                             <Link
                                 key={item.id}
@@ -237,6 +237,9 @@ export function PostListing({
                                         <img
                                             src={item.cover_image_url}
                                             alt={item.title}
+                                            // 首排三張可能是 LCP，其餘延遲載入
+                                            loading={index < 3 ? "eager" : "lazy"}
+                                            decoding="async"
                                             className="h-full w-full object-cover"
                                         />
                                     ) : null}

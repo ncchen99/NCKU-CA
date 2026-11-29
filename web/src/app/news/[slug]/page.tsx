@@ -5,7 +5,7 @@ import { PublicLayout } from "@/components/layout/public-layout";
 import { CmsMarkdownWithToc } from "@/components/public/cms-markdown-with-toc";
 import { DEFAULT_PRIMARY_TAG, getAllPostSlugs, getPostBySlug, getPrimaryPostTag, getPublishedPosts } from "@/lib/firestore/posts";
 import { anyTimestampToDate } from "@/lib/datetime";
-import { buildOgImageUrl } from "@/lib/seo";
+import { buildArticleJsonLd, buildPageMetadata, markdownToDescription } from "@/lib/seo";
 import { ArrowLongLeftIcon } from "@heroicons/react/20/solid";
 
 type Props = { params: Promise<{ slug: string }> };
@@ -26,33 +26,24 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const canonicalPath = `/news/${slug}`;
   try {
     const post = await getPostBySlug(slug);
-    if (!post) return { title: "文章未找到" };
-    const description = `${post.title} — 成大社聯會最新消息`;
-    const ogImage = buildOgImageUrl({
-      title: post.title,
-      subtitle: "最新消息",
-      path: canonicalPath,
-    });
+    if (!post || post.category !== "news") return { title: "文章未找到", robots: { index: false } };
+    const description =
+      markdownToDescription(post.content_markdown) || `${post.title} — 成大社聯會最新消息`;
 
-    return {
+    return buildPageMetadata({
       title: post.title,
       description,
-      alternates: {
-        canonical: canonicalPath,
-      },
-      openGraph: {
-        title: `${post.title} | 成大社聯會`,
-        description,
-        url: canonicalPath,
-        images: [ogImage],
-      },
-      twitter: {
-        card: "summary_large_image",
-        images: [ogImage],
-      },
-    };
+      path: canonicalPath,
+      ogSubtitle: "最新消息",
+      images: [post.cover_image_url],
+      type: "article",
+      publishedTime: anyTimestampToDate(post.published_at),
+      modifiedTime: anyTimestampToDate(post.updated_at),
+      authors: post.author_display_name ? [post.author_display_name] : undefined,
+      tags: Array.isArray(post.tags) ? post.tags.map(String) : undefined,
+    });
   } catch {
-    return { title: "文章未找到" };
+    return { title: "文章未找到", robots: { index: false } };
   }
 }
 
@@ -86,6 +77,15 @@ export default async function NewsArticlePage({ params }: Props) {
     : "—";
 
   const badgeLabel = getPrimaryPostTag(post.tags, DEFAULT_PRIMARY_TAG);
+  const articleJsonLd = buildArticleJsonLd({
+    title: post.title,
+    description: markdownToDescription(post.content_markdown) || post.title,
+    path: `/news/${slug}`,
+    image: post.cover_image_url,
+    publishedTime: publishedAt,
+    modifiedTime: anyTimestampToDate(post.updated_at),
+    authorName: post.author_display_name,
+  });
 
   // 取得相關文章
   let relatedPosts: { slug: string; title: string; date: string; excerpt: string; cover?: string | null }[] = [];
@@ -100,7 +100,7 @@ export default async function NewsArticlePage({ params }: Props) {
           slug: p.slug,
           title: p.title,
           cover: p.cover_image_url,
-          excerpt: p.content_markdown?.substring(0, 60)?.replace(/[#*_>\-\[\]`]/g, "") ?? "",
+          excerpt: markdownToDescription(p.content_markdown, 60),
           date: d
             ? d.toLocaleDateString("zh-TW", {
               year: "numeric",
@@ -116,6 +116,10 @@ export default async function NewsArticlePage({ params }: Props) {
 
   return (
     <PublicLayout>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: articleJsonLd }}
+      />
       <section className="w-full">
         <div className="mx-auto max-w-6xl px-6 pt-24 pb-20">
           {/* Breadcrumb */}
@@ -151,7 +155,10 @@ export default async function NewsArticlePage({ params }: Props) {
                   {post.title}
                 </h1>
                 <div className="mt-3 flex items-center gap-3">
-                  <time className="font-mono text-[12px] text-neutral-400">
+                  <time
+                    dateTime={publishedAt?.toISOString()}
+                    className="font-mono text-[12px] text-neutral-400"
+                  >
                     {dateStr}
                   </time>
                   {post.author_display_name && (
@@ -173,6 +180,8 @@ export default async function NewsArticlePage({ params }: Props) {
                     <img
                       src={post.cover_image_url}
                       alt={post.title}
+                      fetchPriority="high"
+                      decoding="async"
                       className="h-full w-full object-cover"
                     />
                   </div>
@@ -201,9 +210,12 @@ export default async function NewsArticlePage({ params }: Props) {
                       >
                         <div className="aspect-[2/1] overflow-hidden bg-neutral-100">
                           {r.cover ? (
+                            // eslint-disable-next-line @next/next/no-img-element
                             <img
                               src={r.cover}
                               alt={r.title}
+                              loading="lazy"
+                              decoding="async"
                               className="h-full w-full object-cover opacity-90 transition-opacity group-hover:opacity-100"
                             />
                           ) : (

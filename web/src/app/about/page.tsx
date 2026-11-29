@@ -2,19 +2,17 @@ import type { Metadata } from "next";
 import { PublicLayout } from "@/components/layout/public-layout";
 import { CmsMarkdownWithToc } from "@/components/public/cms-markdown-with-toc";
 import { getSiteContent } from "@/lib/firestore/site-content";
+import { buildPageMetadata } from "@/lib/seo";
  
 export const revalidate = 31_536_000;
  
-export const metadata: Metadata = {
+export const metadata: Metadata = buildPageMetadata({
   title: "關於我們",
   description:
     "認識國立成功大學社團聯合會（NCA）——成大最高社團自治組織，致力於社團交流、資源整合與校園文化推動。",
-  openGraph: {
-    title: "關於我們 | 成大社聯會",
-    description:
-      "認識國立成功大學社團聯合會（NCA）——成大最高社團自治組織。",
-  },
-};
+  path: "/about",
+  ogSubtitle: "關於我們",
+});
 
 /* 靜態 fallback 內容，當 CMS 尚未設定時使用 */
 function StaticAboutContent() {
