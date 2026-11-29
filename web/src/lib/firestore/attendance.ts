@@ -3,6 +3,10 @@ import { FieldValue } from "firebase-admin/firestore";
 import { unstable_cache } from "next/cache";
 import type { AttendanceEvent, AttendanceRecord, Club } from "@/types";
 import { getAllClubs } from "./clubs";
+import {
+  nextPasscodeFailureState,
+  type PasscodeAttemptState,
+} from "@/lib/passcode-rate-limit";
 
 const COLLECTION = "attendance_events";
 const RECORDS_SUB = "records";
@@ -321,6 +325,56 @@ export async function hasUserAttendedEvent(
       `Failed to check attendance for user "${uid}": ${error instanceof Error ? error.message : error}`,
     );
   }
+}
+
+const PASSCODE_ATTEMPTS_SUB = "passcode_attempts";
+
+function passcodeAttemptRef(eventId: string, uid: string) {
+  return getAdminDb()
+    .collection(COLLECTION)
+    .doc(eventId)
+    .collection(PASSCODE_ATTEMPTS_SUB)
+    .doc(uid);
+}
+
+function toPasscodeAttemptState(data: unknown): PasscodeAttemptState | null {
+  if (!data || typeof data !== "object") return null;
+  const { failures, window_started_at_ms } = data as Record<string, unknown>;
+  if (typeof failures !== "number" || typeof window_started_at_ms !== "number") {
+    return null;
+  }
+  return { failures, window_started_at_ms };
+}
+
+/** 讀取某使用者在某點名活動的密碼錯誤紀錄（僅伺服器端，規則預設拒絕 Client 存取）。 */
+export async function getPasscodeAttemptState(
+  eventId: string,
+  uid: string,
+): Promise<PasscodeAttemptState | null> {
+  const snap = await passcodeAttemptRef(eventId, uid).get();
+  return snap.exists ? toPasscodeAttemptState(snap.data()) : null;
+}
+
+/** 記錄一次密碼錯誤，以交易避免同時送出多次時計數被覆蓋。 */
+export async function recordPasscodeFailure(
+  eventId: string,
+  uid: string,
+  nowMs = Date.now(),
+): Promise<PasscodeAttemptState> {
+  const ref = passcodeAttemptRef(eventId, uid);
+  return getAdminDb().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const next = nextPasscodeFailureState(
+      snap.exists ? toPasscodeAttemptState(snap.data()) : null,
+      nowMs,
+    );
+    tx.set(ref, { ...next, updated_at: FieldValue.serverTimestamp() });
+    return next;
+  });
+}
+
+export async function clearPasscodeFailures(eventId: string, uid: string) {
+  await passcodeAttemptRef(eventId, uid).delete();
 }
 
 export async function checkIn(

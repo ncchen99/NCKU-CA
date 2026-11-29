@@ -4,7 +4,15 @@ import {
   getAttendanceEvent,
   checkIn,
   getExpectedClubsForAttendanceEvent,
+  getPasscodeAttemptState,
+  recordPasscodeFailure,
+  clearPasscodeFailures,
 } from "@/lib/firestore";
+import {
+  formatRetryAfter,
+  getPasscodeLock,
+  remainingPasscodeAttempts,
+} from "@/lib/passcode-rate-limit";
 
 export async function POST(request: Request) {
   const session = await verifyUserSession();
@@ -64,7 +72,21 @@ export async function POST(request: Request) {
       );
     }
 
+    let hadPasscodeFailures = false;
     if (event.passcode) {
+      // 限制輸錯次數，避免用程式暴力猜密碼
+      const attempts = await getPasscodeAttemptState(eventId, session.uid);
+      const lock = getPasscodeLock(attempts, now.getTime());
+      if (lock.locked) {
+        return Response.json(
+          {
+            error: `密碼輸入錯誤次數過多，請 ${formatRetryAfter(lock.retryAfterSec)}後再試`,
+          },
+          { status: 429, headers: { "Retry-After": String(lock.retryAfterSec) } },
+        );
+      }
+      hadPasscodeFailures = attempts != null;
+
       const provided = Buffer.from(
         typeof body.passcode === "string" ? body.passcode.trim() : "",
       );
@@ -73,8 +95,15 @@ export async function POST(request: Request) {
         provided.length !== expected.length ||
         !timingSafeEqual(provided, expected)
       ) {
+        const next = await recordPasscodeFailure(eventId, session.uid, now.getTime());
+        const remaining = remainingPasscodeAttempts(next);
         return Response.json(
-          { error: "點名密碼錯誤" },
+          {
+            error:
+              remaining > 0
+                ? `點名密碼錯誤（還可以再試 ${remaining} 次）`
+                : "點名密碼錯誤次數過多，請 10 分鐘後再試",
+          },
           { status: 400 },
         );
       }
@@ -94,6 +123,12 @@ export async function POST(request: Request) {
       user_uid: session.uid,
       device_info: "web",
     });
+
+    if (hadPasscodeFailures) {
+      await clearPasscodeFailures(eventId, session.uid).catch((error) => {
+        console.error("Failed to clear passcode attempts:", error);
+      });
+    }
 
     return Response.json({ ok: true, record_id: recordId });
   } catch (error) {
