@@ -248,7 +248,7 @@ export async function getAdminClubs(options?: {
 }
 
 /** Public DTO intentionally excludes attendance passcodes. */
-export async function getOpenAttendanceEvents(): Promise<PublicOpenAttendanceEvent[]> {
+async function fetchOpenAttendanceEvents(): Promise<PublicOpenAttendanceEvent[]> {
     const response = await fetch("/api/attendance", { cache: "no-store" });
     const body = (await response.json().catch(() => ({}))) as {
         events?: PublicOpenAttendanceEvent[];
@@ -256,6 +256,46 @@ export async function getOpenAttendanceEvents(): Promise<PublicOpenAttendanceEve
     };
     if (!response.ok) throw new Error(body.error ?? "取得點名活動失敗");
     return body.events ?? [];
+}
+
+/** 公開頁面切換時，點名橫幅在這段時間內共用同一份結果，不重複打 API */
+const OPEN_ATTENDANCE_CACHE_MS = 60_000;
+let openAttendanceCache: {
+    key: string;
+    fetchedAt: number;
+    promise: Promise<PublicOpenAttendanceEvent[]>;
+} | null = null;
+
+/**
+ * 取得目前開放中的點名活動。
+ * 傳入 cacheKey（例如使用者 uid）時會在 60 秒內重用結果；不傳則一律重新取得。
+ */
+export async function getOpenAttendanceEvents(
+    options?: { cacheKey?: string },
+): Promise<PublicOpenAttendanceEvent[]> {
+    const cacheKey = options?.cacheKey;
+    if (cacheKey === undefined) return fetchOpenAttendanceEvents();
+
+    const now = Date.now();
+    if (
+        openAttendanceCache &&
+        openAttendanceCache.key === cacheKey &&
+        now - openAttendanceCache.fetchedAt < OPEN_ATTENDANCE_CACHE_MS
+    ) {
+        return openAttendanceCache.promise;
+    }
+
+    const promise = fetchOpenAttendanceEvents();
+    openAttendanceCache = { key: cacheKey, fetchedAt: now, promise };
+    promise.catch(() => {
+        if (openAttendanceCache?.promise === promise) openAttendanceCache = null;
+    });
+    return promise;
+}
+
+/** 簽到成功後呼叫，讓橫幅下次顯示最新的簽到狀態 */
+export function invalidateOpenAttendanceEventsCache(): void {
+    openAttendanceCache = null;
 }
 
 export interface ProfileUser extends Pick<
@@ -785,72 +825,141 @@ export interface AdminDashboardData {
     >;
 }
 
-export async function getAdminDashboardData(): Promise<AdminDashboardData> {
-    const {
-        collection,
-        getCountFromServer,
-        getDocs,
-        limit,
-        orderBy,
-        query,
-        where,
-    } = await import("firebase/firestore");
+type DashboardResponse = FormResponse & { form_id: string; form_title?: string };
+
+/**
+ * 最新 5 筆有效表單回覆。
+ * 優先用 collectionGroup 一次查詢（約 10 次讀取）；若 Firestore 尚未建立
+ * responses.submitted_at 的集合群組索引，退回逐表單查詢（每張表單最多 5 筆）。
+ */
+async function getLatestFormResponses(
+    formTitles: Map<string, string | undefined>,
+): Promise<DashboardResponse[]> {
+    const { collection, collectionGroup, getDocs, limit, orderBy, query } =
+        await import("firebase/firestore");
     const db = await getClientDb();
+    const LATEST_COUNT = 5;
 
-    const [clubsCountSnap, openFormsSnap, pendingDepositsRaw, allFormsSnap, allEventsSnap] =
-        await Promise.all([
-            getCountFromServer(collection(db, "clubs")),
-            getDocs(query(collection(db, "forms"), where("status", "==", "open"))),
-            getAdminDeposits({ status: "pending_payment" }),
-            getDocs(collection(db, "forms")),
-            getDocs(collection(db, "attendance_events")),
-        ]);
+    const sortAndPick = (responses: DashboardResponse[]) =>
+        responses
+            .filter((r) => !r.is_duplicate_attempt)
+            .sort(
+                (a, b) =>
+                    (toDate(b.submitted_at)?.getTime() ?? 0) -
+                    (toDate(a.submitted_at)?.getTime() ?? 0),
+            )
+            .slice(0, LATEST_COUNT);
 
-    const pendingDepositTotal = pendingDepositsRaw.reduce(
-        (sum, d) => sum + (typeof d.amount === "number" ? d.amount : 0),
-        0,
-    );
+    try {
+        const snap = await getDocs(
+            query(collectionGroup(db, "responses"), orderBy("submitted_at", "desc"), limit(LATEST_COUNT * 2)),
+        );
+        const responses = snap.docs
+            .map((d) => {
+                const formId = d.ref.parent.parent?.id ?? "";
+                return {
+                    ...(d.data() as FormResponse),
+                    id: d.id,
+                    form_id: formId,
+                    form_title: formTitles.get(formId),
+                };
+            })
+            .filter((r) => r.form_id && formTitles.has(r.form_id));
+        const picked = sortAndPick(responses);
+        // 重複提交紀錄很多時可能不足 5 筆，才退回逐表單查詢
+        if (picked.length >= LATEST_COUNT || snap.size < LATEST_COUNT * 2) return picked;
+    } catch {
+        // 缺少集合群組索引時會丟 failed-precondition，改用下方逐表單查詢
+    }
 
-    // Latest 5 responses across all forms (best-effort 20 most-recent per form).
     const responsesByForm = await Promise.all(
-        allFormsSnap.docs.map(async (formDoc) => {
-            const formId = formDoc.id;
-            const formTitle = (formDoc.data() as { title?: unknown }).title;
+        [...formTitles.entries()].map(async ([formId, formTitle]) => {
             try {
                 const snap = await getDocs(
                     query(
                         collection(db, "forms", formId, "responses"),
                         orderBy("submitted_at", "desc"),
-                        limit(20),
+                        limit(LATEST_COUNT),
                     ),
                 );
                 return snap.docs.map((d) => ({
                     ...(d.data() as FormResponse),
                     id: d.id,
                     form_id: formId,
-                    form_title: typeof formTitle === "string" ? formTitle : undefined,
+                    form_title: formTitle,
                 }));
             } catch {
                 return [];
             }
         }),
     );
+    return sortAndPick(responsesByForm.flat());
+}
 
-    const clubNames = await getAllClubLite();
+/** 只讀取需要的社團文件（取代讀取整個 clubs 集合） */
+async function getClubLiteByIds(
+    ids: Array<string | null | undefined>,
+): Promise<Map<string, AdminClubLite>> {
+    const { doc, getDoc } = await import("firebase/firestore");
+    const db = await getClientDb();
+    const uniqueIds = [
+        ...new Set(
+            ids
+                .map((id) => id?.trim() ?? "")
+                .filter((id) => id && id !== "none" && !id.includes("/")),
+        ),
+    ];
+    const map = new Map<string, AdminClubLite>();
+    await Promise.all(
+        uniqueIds.map(async (id) => {
+            try {
+                const snap = await getDoc(doc(db, "clubs", id));
+                if (!snap.exists()) return;
+                const data = snap.data() as Record<string, unknown>;
+                map.set(id, { id, name: typeof data.name === "string" ? data.name : id });
+            } catch {
+                // 單筆失敗不影響儀表板
+            }
+        }),
+    );
+    return map;
+}
 
-    const allResponses = responsesByForm
-        .flat()
-        .filter((r) => !r.is_duplicate_attempt)
-        .sort(
-            (a, b) =>
-                (toDate(b.submitted_at)?.getTime() ?? 0) -
-                (toDate(a.submitted_at)?.getTime() ?? 0),
-        )
-        .slice(0, 5)
-        .map((r) => ({
-            ...r,
-            club_name: resolveClubDisplayName(r, (id) => clubNames.get(id)?.name),
-        }));
+export async function getAdminDashboardData(): Promise<AdminDashboardData> {
+    const { collection, getCountFromServer, getDocs } = await import("firebase/firestore");
+    const db = await getClientDb();
+
+    const [clubsCountSnap, pendingDepositsRaw, allFormsSnap, allEventsSnap] =
+        await Promise.all([
+            getCountFromServer(collection(db, "clubs")),
+            getAdminDeposits({ status: "pending_payment" }),
+            getDocs(collection(db, "forms")),
+            getDocs(collection(db, "attendance_events")),
+        ]);
+    const openFormsCount = allFormsSnap.docs.filter(
+        (formDoc) => (formDoc.data() as { status?: unknown }).status === "open",
+    ).length;
+    const formTitles = new Map<string, string | undefined>(
+        allFormsSnap.docs.map((formDoc) => {
+            const title = (formDoc.data() as { title?: unknown }).title;
+            return [formDoc.id, typeof title === "string" ? title : undefined];
+        }),
+    );
+
+    const pendingDepositTotal = pendingDepositsRaw.reduce(
+        (sum, d) => sum + (typeof d.amount === "number" ? d.amount : 0),
+        0,
+    );
+
+    const latestRawResponses = await getLatestFormResponses(formTitles);
+    const clubNames = await getClubLiteByIds(
+        latestRawResponses.flatMap((r) => [r.club_id, r.club_name_custom]),
+    );
+
+    const allResponses = latestRawResponses.map((r) => ({
+        ...r,
+        club_name: resolveClubDisplayName(r, (id) => clubNames.get(id)?.name),
+    }));
 
     const allEvents = allEventsSnap.docs.map(
         (d) =>
@@ -898,7 +1007,7 @@ export async function getAdminDashboardData(): Promise<AdminDashboardData> {
 
     return {
         clubsCount: clubsCountSnap.data().count,
-        openFormsCount: openFormsSnap.size,
+        openFormsCount,
         pendingDeposits: {
             count: pendingDepositsRaw.length,
             total: pendingDepositTotal,

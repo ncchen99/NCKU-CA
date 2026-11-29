@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { getAdminAuth, getAdminDb } from "@/lib/firebase-admin";
+import { getAdminAuth } from "@/lib/firebase-admin";
 
 const SESSION_COOKIE = "__session";
 const SESSION_EXPIRY_MS = 60 * 60 * 24 * 5 * 1000; // 5 days
@@ -14,7 +14,6 @@ export async function POST(request: Request) {
     }
 
     const adminAuth = getAdminAuth();
-    const adminDb = getAdminDb();
     const decoded = await adminAuth.verifyIdToken(idToken);
 
     if (!decoded.email?.endsWith(ALLOWED_EMAIL_SUFFIX)) {
@@ -39,12 +38,8 @@ export async function POST(request: Request) {
       path: "/",
     });
 
-    const userDoc = await adminDb.collection("users").doc(decoded.uid).get();
-    const role = userDoc.exists
-      ? (userDoc.data()?.role as string)
-      : "club_member";
-
-    return NextResponse.json({ status: "ok", role });
+    // 角色由 users 文件與 custom claims 決定，前端另行讀取；這裡不再多讀一次 Firestore
+    return NextResponse.json({ status: "ok" });
   } catch (err) {
     console.error("Session creation error:", err);
     return NextResponse.json(

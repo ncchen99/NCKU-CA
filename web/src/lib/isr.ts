@@ -1,6 +1,7 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import { CHARTER_DOCUMENTS } from "@/lib/charter-documents";
 import { SEARCH_INDEX_CACHE_TAG } from "@/lib/search/load-index";
+import { ATTENDANCE_EVENTS_CACHE_TAG } from "@/lib/firestore/attendance";
 import type { Post } from "@/types";
 
 const CHARTER_SLUGS = new Set<string>(CHARTER_DOCUMENTS.map((doc) => doc.slug));
@@ -37,6 +38,7 @@ export function revalidateSiteContentPaths(pageId: string): void {
     }
 
     revalidatePaths(paths);
+    revalidateTag(`site-content:${normalizedPageId}`, "max");
     revalidateSearchIndex();
 }
 
@@ -106,9 +108,16 @@ export function revalidateFormPaths(formId?: string): void {
     }
 
     revalidatePaths(paths);
+    // 表單資料以 unstable_cache 快取（tags: forms / form:{id}），需一併失效
+    revalidateTag("forms", "max");
+    if (normalizedFormId) {
+        revalidateTag(`form:${normalizedFormId}`, "max");
+    }
     revalidateSearchIndex();
 }
 
 export function revalidateAttendancePaths(): void {
     revalidatePaths(["/attendance", "/sitemap.xml"]);
+    // 公開點名橫幅的活動清單快取需要立即失效，新活動才會馬上出現
+    revalidateTag(ATTENDANCE_EVENTS_CACHE_TAG, { expire: 0 });
 }

@@ -1,5 +1,6 @@
 import { getAdminDb } from "@/lib/firebase-admin";
 import { FieldValue } from "firebase-admin/firestore";
+import { unstable_cache } from "next/cache";
 import type { AttendanceEvent, AttendanceRecord, Club } from "@/types";
 import { getAllClubs } from "./clubs";
 
@@ -68,30 +69,65 @@ function toDate(val: unknown): Date | null {
   return null;
 }
 
-/**
- * 公開用：以實際時間區間判斷是否開放點名，不依賴快取的 status 欄位。
- */
-export async function getAttendanceEventsOpenNow(): Promise<AttendanceEvent[]> {
-  try {
-    const db = getAdminDb();
-    const snapshot = await db.collection(COLLECTION).get();
-    const now = new Date();
-    const out: AttendanceEvent[] = [];
-    for (const doc of snapshot.docs) {
-      const data = doc.data();
-      const opensAt = toDate(data.opens_at);
-      const closesAt = toDate(data.closes_at);
-      if (!opensAt || !closesAt) continue;
-      if (now >= opensAt && now <= closesAt) {
-        out.push({ id: doc.id, ...data } as AttendanceEvent);
-      }
-    }
-    return out;
-  } catch (error) {
-    throw new Error(
-      `Failed to get open-now attendance events: ${error instanceof Error ? error.message : error}`
-    );
+export const ATTENDANCE_EVENTS_CACHE_TAG = "attendance-events";
+
+/** 公開橫幅需要的最小欄位（不含點名密碼等敏感資料） */
+export interface PublicAttendanceWindow {
+  id: string;
+  title: string;
+  description: string | null;
+  opens_at_iso: string;
+  closes_at_iso: string;
+}
+
+async function queryUpcomingAttendanceWindows(): Promise<PublicAttendanceWindow[]> {
+  const db = getAdminDb();
+  // 舊資料的 opens_at / closes_at 可能是字串或 Timestamp，無法用單一 where 篩選，
+  // 因此只挑必要欄位讀取，並在下方以時間判斷；結果會被 Data Cache 快取。
+  const snapshot = await db
+    .collection(COLLECTION)
+    .select("title", "description", "opens_at", "closes_at")
+    .get();
+  const now = Date.now();
+  const out: PublicAttendanceWindow[] = [];
+  for (const doc of snapshot.docs) {
+    const data = doc.data();
+    const opensAt = toDate(data.opens_at);
+    const closesAt = toDate(data.closes_at);
+    if (!opensAt || !closesAt) continue;
+    if (closesAt.getTime() < now) continue;
+    out.push({
+      id: doc.id,
+      title: String(data.title ?? ""),
+      description: typeof data.description === "string" ? data.description : null,
+      opens_at_iso: opensAt.toISOString(),
+      closes_at_iso: closesAt.toISOString(),
+    });
   }
+  return out;
+}
+
+/**
+ * 公開用：目前正在開放點名的活動。
+ *
+ * 每個公開頁面都會呼叫（點名橫幅），若每次都掃描整個 attendance_events
+ * 集合，讀取量會隨瀏覽量線性成長。這裡把「尚未結束」的活動放進 Data Cache，
+ * 後台新增／修改／刪除點名活動時以 tag 立即失效，請求時再用現在時間篩選。
+ */
+export async function getPublicAttendanceWindowsOpenNow(): Promise<PublicAttendanceWindow[]> {
+  const windows = await unstable_cache(
+    queryUpcomingAttendanceWindows,
+    ["attendance:upcoming-windows:v1"],
+    {
+      // 保險用：即使沒有任何後台操作，也每 10 分鐘重新整理一次
+      revalidate: 600,
+      tags: [ATTENDANCE_EVENTS_CACHE_TAG],
+    },
+  )();
+  const now = Date.now();
+  return windows.filter(
+    (event) => Date.parse(event.opens_at_iso) <= now && now <= Date.parse(event.closes_at_iso),
+  );
 }
 
 function computeStatus(

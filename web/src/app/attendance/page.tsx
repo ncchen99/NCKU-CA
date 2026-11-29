@@ -10,7 +10,10 @@ import { createLoginHref } from "@/lib/login-redirect";
 import { formatDateTimeZhTWFromUnknown } from "@/lib/datetime";
 import { Button } from "@/components/ui/button";
 import { ArrowLongLeftIcon } from "@heroicons/react/20/solid";
-import { getOpenAttendanceEvents } from "@/lib/client-firestore";
+import {
+  getOpenAttendanceEvents,
+  invalidateOpenAttendanceEventsCache,
+} from "@/lib/client-firestore";
 
 type OpenEvent = {
   id: string;
@@ -109,6 +112,7 @@ export default function AttendancePage() {
         setError(data.error ?? "簽到失敗");
         return;
       }
+      invalidateOpenAttendanceEventsCache();
       setMessage("簽到成功，感謝配合。");
     } catch {
       setError("網路錯誤，請稍後再試。");

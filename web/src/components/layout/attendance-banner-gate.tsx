@@ -14,13 +14,17 @@ type OpenEvent = {
 };
 
 export function AttendanceBannerGate() {
-  const { firebaseUser } = useAuth();
+  const { firebaseUser, loading } = useAuth();
   const [event, setEvent] = useState<OpenEvent | null>(null);
   const [visible, setVisible] = useState(true);
 
+  const uid = firebaseUser?.uid ?? "anonymous";
+
   useEffect(() => {
+    // 等登入狀態確定後再查一次即可，避免先以匿名身分查、登入後又再查一次
+    if (loading) return;
     let cancelled = false;
-    getOpenAttendanceEvents()
+    getOpenAttendanceEvents({ cacheKey: uid })
       .then((events) => {
         if (cancelled) return;
         const first = events?.[0];
@@ -39,7 +43,7 @@ export function AttendanceBannerGate() {
     return () => {
       cancelled = true;
     };
-  }, [firebaseUser?.uid]);
+  }, [loading, uid]);
 
   if (!event || !visible) return null;
 
