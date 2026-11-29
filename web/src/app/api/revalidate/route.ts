@@ -1,5 +1,12 @@
+import { timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
+
+function secretMatches(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 export async function POST(request: Request) {
   try {
@@ -8,12 +15,17 @@ export async function POST(request: Request) {
       secret?: string;
     };
 
-    if (!secret || secret !== process.env.REVALIDATE_SECRET) {
+    const expectedSecret = process.env.REVALIDATE_SECRET;
+    if (
+      !expectedSecret ||
+      typeof secret !== "string" ||
+      !secretMatches(secret, expectedSecret)
+    ) {
       return NextResponse.json({ error: "無效的 secret" }, { status: 401 });
     }
 
-    if (!path) {
-      return NextResponse.json({ error: "缺少 path 參數" }, { status: 400 });
+    if (typeof path !== "string" || !path.startsWith("/") || path.length > 512) {
+      return NextResponse.json({ error: "缺少或無效的 path 參數" }, { status: 400 });
     }
 
     revalidatePath(path);

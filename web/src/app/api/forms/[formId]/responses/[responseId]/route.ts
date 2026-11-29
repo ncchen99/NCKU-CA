@@ -34,8 +34,9 @@ export async function GET(
       answers: existing.answers,
     });
   } catch (error) {
+    console.error("GET form response failed:", error);
     return Response.json(
-      { error: error instanceof Error ? error.message : "讀取失敗" },
+      { error: "讀取失敗，請稍後再試" },
       { status: 500 },
     );
   }
@@ -78,7 +79,7 @@ export async function PATCH(
     }
     console.error("PATCH form response failed:", error);
     return Response.json(
-      { error: error instanceof Error ? error.message : "更新失敗" },
+      { error: "更新失敗，請稍後再試" },
       { status: 500 },
     );
   }

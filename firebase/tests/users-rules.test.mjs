@@ -149,6 +149,30 @@ await t("OK-2: 建立後可更新 display_name", async () => {
   );
 });
 
+await t("EXPLOIT-9: 學生不可寫入超長 display_name（>100 字）", async () => {
+  const db = studentCtx().firestore();
+  await assertFails(
+    updateDoc(doc(db, "users", STUDENT_UID), { display_name: "長".repeat(101) })
+  );
+});
+
+await t("EXPLOIT-10: profile_completed 必須是布林值、職稱不可超長", async () => {
+  const db = studentCtx().firestore();
+  await assertFails(
+    updateDoc(doc(db, "users", STUDENT_UID), { profile_completed: "yes" })
+  );
+  await assertFails(
+    updateDoc(doc(db, "users", STUDENT_UID), { position_title: "x".repeat(101) })
+  );
+  await assertSucceeds(
+    updateDoc(doc(db, "users", STUDENT_UID), {
+      position_title: "社長",
+      department_grade: "資訊系三年級",
+      profile_completed: true,
+    })
+  );
+});
+
 await t("OK-3: club_id 可留空（尚未選社）", async () => {
   await testEnv.clearFirestore();
   const db = studentCtx().firestore();

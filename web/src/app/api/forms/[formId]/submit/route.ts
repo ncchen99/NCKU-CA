@@ -75,8 +75,7 @@ export async function POST(
     console.error("Form submit error:", error);
     return Response.json(
       {
-        error:
-          error instanceof Error ? error.message : "送出表單失敗",
+        error: "送出表單失敗，請稍後再試",
       },
       { status: 500 }
     );

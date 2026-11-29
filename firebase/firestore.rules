@@ -80,6 +80,18 @@
         ];
       }
 
+      // 本人可寫欄位的型別與長度限制（只檢查這次有寫入的欄位，避免舊資料卡住更新）
+      function selfProfileFieldsValid(data, keys) {
+        return (!keys.hasAny(['display_name'])
+                  || (data.display_name is string && data.display_name.size() <= 100))
+            && (!keys.hasAny(['position_title'])
+                  || (data.position_title is string && data.position_title.size() <= 100))
+            && (!keys.hasAny(['department_grade'])
+                  || (data.department_grade is string && data.department_grade.size() <= 100))
+            && (!keys.hasAny(['profile_completed'])
+                  || data.profile_completed is bool);
+      }
+
       // ──────────────────────────────────────────────
       //  1. site_content — 前台頁面內容（CMS）
       //  讀取：所有人（公開網站內容）
@@ -136,6 +148,7 @@
                                 .concat(selfWritableUserFields())
                             )
                           && incomingData().display_name is string
+                          && selfProfileFieldsValid(incomingData(), incomingData().keys())
                           && (
                             !incomingData().keys().hasAny(['club_id'])
                             || isAllowedClubId(incomingData().club_id)
@@ -151,6 +164,10 @@
                               .hasOnly(selfWritableUserFields())
                           && incomingData().display_name is string
                           && incomingData().display_name.size() > 0
+                          && selfProfileFieldsValid(
+                              incomingData(),
+                              incomingData().diff(existingData()).affectedKeys()
+                            )
                           && (
                             !incomingData().diff(existingData()).affectedKeys().hasAny(['club_id'])
                             || isAllowedClubId(incomingData().club_id)

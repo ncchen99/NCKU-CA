@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { verifyUserSession } from "@/lib/session-auth";
 import {
   getAttendanceEvent,
@@ -64,9 +65,13 @@ export async function POST(request: Request) {
     }
 
     if (event.passcode) {
+      const provided = Buffer.from(
+        typeof body.passcode === "string" ? body.passcode.trim() : "",
+      );
+      const expected = Buffer.from(event.passcode.trim());
       if (
-        !body.passcode ||
-        body.passcode.trim() !== event.passcode.trim()
+        provided.length !== expected.length ||
+        !timingSafeEqual(provided, expected)
       ) {
         return Response.json(
           { error: "點名密碼錯誤" },
@@ -92,11 +97,8 @@ export async function POST(request: Request) {
 
     return Response.json({ ok: true, record_id: recordId });
   } catch (error) {
-    return Response.json(
-      {
-        error: error instanceof Error ? error.message : "簽到失敗",
-      },
-      { status: 500 },
-    );
+    // 不把內部錯誤細節（Firestore 路徑等）回傳給使用者
+    console.error("Attendance check-in failed:", error);
+    return Response.json({ error: "簽到失敗，請稍後再試" }, { status: 500 });
   }
 }

@@ -7,6 +7,7 @@ export const metadata = {
     default: "Admin",
     template: "%s | Admin – 成大社聯會",
   },
+  robots: { index: false, follow: false },
 };
 
 export default async function AdminLayout({
