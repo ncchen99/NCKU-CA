@@ -23,6 +23,8 @@ export interface FormDraft {
   deposit_required: boolean;
   deposit_amount: string;
   deposit_binding_mode: "linked_to_response" | "independent";
+  /** 編輯器沒有提供修改，但既有表單（例如 AI 代理人建立的）可能有，存檔時原樣保留 */
+  deposit_refund_rule?: string;
   closes_at: string;
   fields: FormField[];
 }
@@ -81,13 +83,18 @@ export function closesAtToInput(ts: unknown): string {
     if (isNaN(d.getTime())) return "";
     return d.toISOString().slice(0, 16);
   }
-  if (
-    typeof ts === "object" &&
-    ts !== null &&
-    "_seconds" in (ts as Record<string, unknown>)
-  ) {
-    const d = new Date((ts as { _seconds: number })._seconds * 1000);
-    return d.toISOString().slice(0, 16);
+  if (typeof ts === "object" && ts !== null) {
+    // 伺服器 API 回傳的是 { _seconds }，用戶端 Firestore 直接讀到的是 Timestamp（{ seconds }）
+    const raw = ts as { _seconds?: unknown; seconds?: unknown };
+    const seconds =
+      typeof raw._seconds === "number"
+        ? raw._seconds
+        : typeof raw.seconds === "number"
+          ? raw.seconds
+          : null;
+    if (seconds !== null) {
+      return new Date(seconds * 1000).toISOString().slice(0, 16);
+    }
   }
   return "";
 }
@@ -113,6 +120,7 @@ export function draftFromForm(form: Record<string, unknown>): FormDraft {
     required?: boolean;
     amount?: number;
     binding_mode?: FormDraft["deposit_binding_mode"];
+    refund_rule?: string;
   };
 
   return {
@@ -123,6 +131,7 @@ export function draftFromForm(form: Record<string, unknown>): FormDraft {
     deposit_required: deposit.required ?? false,
     deposit_amount: deposit.amount?.toString() ?? "",
     deposit_binding_mode: deposit.binding_mode ?? "independent",
+    ...(deposit.refund_rule ? { deposit_refund_rule: deposit.refund_rule } : {}),
     closes_at: closesAtToInput(form.closes_at),
     fields,
   };
@@ -145,6 +154,9 @@ export function draftToRequestBody(draft: FormDraft): Record<string, unknown> {
         ? { amount: Number(draft.deposit_amount) }
         : {}),
       binding_mode: draft.deposit_binding_mode,
+      ...(draft.deposit_required && draft.deposit_refund_rule
+        ? { refund_rule: draft.deposit_refund_rule }
+        : {}),
     },
     fields: cleanFields,
     ...(draft.closes_at ? { closes_at: draft.closes_at } : {}),

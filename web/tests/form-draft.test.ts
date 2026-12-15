@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  closesAtToInput,
   EMPTY_DRAFT,
   draftFromForm,
   draftFromTemplate,
@@ -66,4 +67,27 @@ test("套用模板時題目依序編號、標題留空", () => {
   assert.equal(draft.title, "");
   assert.equal(draft.status, "draft");
   assert.deepEqual(draft.fields.map((f) => f.order), tpl.fields.map((_, i) => i));
+});
+
+test("截止時間不論是伺服器格式或用戶端 Timestamp 都讀得出來", () => {
+  const instant = Date.UTC(2026, 11, 31, 15, 59) / 1000;
+  assert.equal(closesAtToInput({ _seconds: instant, _nanoseconds: 0 }), "2026-12-31T15:59");
+  assert.equal(closesAtToInput({ seconds: instant, nanoseconds: 0 }), "2026-12-31T15:59");
+  assert.equal(closesAtToInput("2026-12-31T15:59"), "2026-12-31T15:59");
+  assert.equal(closesAtToInput(undefined), "");
+});
+
+test("保證金的退款說明存回去時保留", () => {
+  const draft = draftFromForm({
+    title: "t",
+    deposit_policy: { required: true, amount: 500, binding_mode: "independent", refund_rule: "活動結束後退還" },
+    fields: [],
+  });
+  const body = draftToRequestBody(draft) as { deposit_policy: Record<string, unknown> };
+  assert.deepEqual(body.deposit_policy, {
+    required: true,
+    amount: 500,
+    binding_mode: "independent",
+    refund_rule: "活動結束後退還",
+  });
 });
