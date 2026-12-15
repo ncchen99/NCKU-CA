@@ -18,7 +18,8 @@ export function proxy(request: NextRequest) {
 
   if (pathname.startsWith("/api") && MUTATING_METHODS.has(request.method)) {
     // Revalidate endpoint is secret-protected and may be called by external systems.
-    if (!pathname.startsWith("/api/revalidate")) {
+    // The MCP endpoint only accepts Bearer tokens (never cookies), so CSRF does not apply.
+    if (!pathname.startsWith("/api/revalidate") && pathname !== "/api/mcp") {
       const expectedOrigin = request.nextUrl.origin;
       const origin = getOrigin(request.headers.get("origin"));
       const refererOrigin = getOrigin(request.headers.get("referer"));

@@ -27,25 +27,36 @@ export async function verifyAdmin(): Promise<AdminSession | null> {
     const adminAuth = getAdminAuth();
     const decoded = await adminAuth.verifySessionCookie(session, true);
 
-    // 1. 權威來源：Custom Claims（不可由用戶端寫入）
-    const userRecord = await adminAuth.getUser(decoded.uid);
-    if (userRecord.customClaims?.role !== "admin") return null;
-
-    // 2. 一致性檢查：Firestore 文件必須同步標記為 admin，
-    //    以便管理員在後台降級某人後立即生效，不必等 token 過期。
-    const adminDb = getAdminDb();
-    const userDoc = await adminDb.collection("users").doc(decoded.uid).get();
-    const role = userDoc.exists ? (userDoc.data()?.role as string) : null;
-
-    if (role !== "admin") return null;
+    if (!(await isActiveAdmin(decoded.uid))) return null;
 
     return {
       uid: decoded.uid,
       email: decoded.email ?? "",
-      role,
+      role: "admin",
     };
   } catch {
     return null;
+  }
+}
+
+/**
+ * 確認某個 uid 目前仍是管理員。
+ * 後台 session 與 MCP 金鑰共用同一套判斷，管理員被降級後兩者都會立即失效。
+ */
+export async function isActiveAdmin(uid: string): Promise<boolean> {
+  try {
+    // 1. 權威來源：Custom Claims（不可由用戶端寫入）
+    const userRecord = await getAdminAuth().getUser(uid);
+    if (userRecord.disabled) return false;
+    if (userRecord.customClaims?.role !== "admin") return false;
+
+    // 2. 一致性檢查：Firestore 文件必須同步標記為 admin，
+    //    以便管理員在後台降級某人後立即生效，不必等 token 過期。
+    const userDoc = await getAdminDb().collection("users").doc(uid).get();
+    const role = userDoc.exists ? (userDoc.data()?.role as string) : null;
+    return role === "admin";
+  } catch {
+    return false;
   }
 }
 

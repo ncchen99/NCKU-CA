@@ -11,6 +11,7 @@ import {
   CheckBadgeIcon,
   TagIcon,
   UsersIcon,
+  CpuChipIcon,
   ArrowRightStartOnRectangleIcon,
   ArrowLeftIcon,
 } from "@heroicons/react/24/outline";
@@ -32,6 +33,7 @@ const navItems: NavItem[] = [
   { icon: CheckBadgeIcon, href: "/admin/attendance", label: "點名管理" },
   { icon: TagIcon, href: "/admin/clubs", label: "社團名單" },
   { icon: UsersIcon, href: "/admin/users", label: "用戶管理" },
+  { icon: CpuChipIcon, href: "/admin/mcp", label: "AI 代理人" },
 ];
 
 function isActive(pathname: string, href: string) {
