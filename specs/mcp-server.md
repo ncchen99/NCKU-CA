@@ -1,6 +1,6 @@
 # 後台 MCP Server 設計
 
-讓 AI 代理人（Claude、Cursor 等支援 MCP 的工具）以管理員核發的金鑰連進後台，幫忙撰寫文章、建立表單草稿。設計原則是「代理人預設只能寫草稿，公開與刪除要另外授權，而且每一步都留紀錄」。
+讓 AI 代理人（Claude、Cursor 等支援 MCP 的工具）連進後台。支援 OAuth 的工具會自動開啟登入頁，由管理員登入並勾選權限；不支援的工具則用管理員核發的金鑰，幫忙撰寫文章、建立表單草稿。設計原則是「代理人預設只能寫草稿，公開與刪除要另外授權，而且每一步都留紀錄」。
 
 ## 架構
 
@@ -55,6 +55,34 @@
 
 輸入一律用 zod 驗證：slug 格式與唯一性、封面圖只收 https、表單欄位 id 不重複、條件顯示要指向存在的欄位、截止時間必須帶時區等。
 
+## OAuth 登入授權
+
+依 MCP 授權規範實作，讓工具不必手動貼金鑰：
+
+1. 工具呼叫 `/api/mcp` 沒帶 token，收到 401，`WWW-Authenticate` 指向 `/.well-known/oauth-protected-resource/api/mcp`（RFC 9728）。
+2. 工具讀 `/.well-known/oauth-authorization-server`（RFC 8414），用 `/api/oauth/register` 自動註冊（RFC 7591，只發公開 client，不發 client secret）。
+3. 工具開瀏覽器到 `/oauth/authorize`。沒登入會先導到既有的 `/login`，登入後回到同意頁。同意頁顯示工具名稱（工具自填，僅供參考）、回傳網址的主機、登入的管理員，以及和手動金鑰相同的權限勾選（預設「讀取」與「寫草稿」）。只有有效管理員能允許。
+4. 同意後回傳一次性授權碼（10 分鐘內有效），工具帶 PKCE verifier 到 `/api/oauth/token` 換取 access token 與 refresh token。
+5. 工具以 `Authorization: Bearer` 呼叫 `/api/mcp`，權限、頻率限制、稽核和手動金鑰完全相同。
+
+安全設計：
+
+- 只接受授權碼流程搭配 PKCE S256，不支援 implicit、密碼或 client credentials。
+- 回傳網址必須和註冊時完全一致（本機 `localhost`／`127.0.0.1` 可換埠，依 RFC 8252）。只允許 https、本機 http 和桌面 App 的自訂 scheme；`javascript:`、`data:` 等一律拒絕，也不允許帶 `#` 或帳密。
+- 回傳網址或 client 不對時，直接在本站顯示錯誤，不會導回去（避免變成 open redirect）。
+- `resource` 參數若有帶，必須是本站的 `/api/mcp`（RFC 8707）。
+- 同意頁的 API（`/api/oauth/authorize`）需要管理員 cookie，並且受原本的同源（CSRF）檢查保護；頁面不能被別站嵌入（CSP `frame-ancestors 'none'`）。
+- Access token：`nckuca_mcpa_` 開頭，1 小時到期，Firestore 只存雜湊（`mcp_oauth_access_tokens`）。
+- Refresh token：30 天到期，每次使用都換新；舊的 refresh token 被重複使用時，視為外洩，整個授權立即撤銷。只能縮小權限，不能擴大。
+- 一次授權最長 90 天，之後要重新登入同意。
+- 每次呼叫與每次換發都重新確認授權者仍是有效管理員，降級或停用後立即失效。
+- 後台「AI 代理人」頁面列出所有已授權的工具（名稱、回傳網址主機、權限、授權者、最後使用時間），可一鍵撤銷。工具也可用 `/api/oauth/revoke`（RFC 7009）自行登出。
+- `/api/mcp` 與 `/api/oauth/{register,token,revoke}` 給外部工具呼叫，所以開放 CORS、略過同源檢查；它們只認 Bearer token 或 PKCE，不讀 cookie。
+
+新增的 Firestore collection（同樣只有 Admin SDK 能存取）：`mcp_oauth_clients`、`mcp_oauth_codes`、`mcp_oauth_grants`、`mcp_oauth_access_tokens`。稽核紀錄多了 `grant_id` 欄位。
+
+OAuth 不需要額外的環境變數或密鑰，只要 `MCP_ENABLED=true`。關掉時所有 OAuth 端點與 metadata 也一起回 404。
+
 ## 稽核
 
 每次工具呼叫都寫一筆 `mcp_audit_logs`：時間、金鑰、擁有者、工具名稱、目標 ID、結果（ok／denied／error）、參數摘要（長文字只留前 60 字）。金鑰明碼不會寫進紀錄。後台「AI 代理人」頁面可以看最近 50 筆。
@@ -62,17 +90,23 @@
 ## 啟用步驟
 
 1. 在 Vercel 專案的環境變數加上 `MCP_ENABLED=true`，重新部署。
-2. 以管理員登入後台 →「AI 代理人」→「建立金鑰」，選權限與有效天數，複製只顯示一次的金鑰。
-3. 在 AI 工具中加入 MCP server，例如 Claude Code：
+2. 支援 OAuth 的工具（例如 Claude Code、Claude Desktop）只要加入網址，第一次使用時會開瀏覽器請你登入並勾選權限：
+
+   ```bash
+   claude mcp add --transport http nckuca https://<網站網域>/api/mcp
+   ```
+
+3. 不支援 OAuth 的工具：以管理員登入後台 →「AI 代理人」→「建立金鑰」，選權限與有效天數，複製只顯示一次的金鑰，再加上 header：
 
    ```bash
    claude mcp add --transport http nckuca https://<網站網域>/api/mcp \
      --header "Authorization: Bearer <金鑰>"
    ```
 
-4. 不再使用時到同一頁撤銷金鑰；要整個關閉就把 `MCP_ENABLED` 移除並重新部署。
+4. 不再使用時到同一頁撤銷授權或金鑰；要整個關閉就把 `MCP_ENABLED` 移除並重新部署。
 
 ## 測試
 
+- `npx tsx --test tests/mcp-oauth.test.ts`：回傳網址驗證、PKCE、註冊參數、token 格式、metadata。
 - `npx tsx --test tests/mcp-server.test.ts`：金鑰格式、權限、頻率限制、輸入驗證、各權限組合的工具清單。
-- `firebase emulators:exec --only firestore,auth "npx tsx --test tests/mcp-emulator.test.ts"`：在 emulator 上驗證金鑰驗證、只能寫草稿、撤銷與降級後失效、頻率限制、稽核紀錄。
+- `firebase emulators:exec --only firestore,auth "npx tsx --test tests/mcp-emulator.test.ts"`：在 emulator 上驗證金鑰驗證、只能寫草稿、撤銷與降級後失效、頻率限制、稽核紀錄，以及 OAuth 完整流程（註冊、授權碼一次性、PKCE、refresh 換新與重複使用偵測、撤銷、降級後失效）。

@@ -28,13 +28,14 @@ test("MCP tokens and tool permissions against the emulators", { skip: !hasEmulat
     }),
   ).toString("base64");
 
-  const [{ getAdminAuth, getAdminDb }, tokens, { buildMcpServer }, { Client }, { InMemoryTransport }] =
+  const [{ getAdminAuth, getAdminDb }, tokens, { buildMcpServer }, { Client }, { InMemoryTransport }, oauth] =
     await Promise.all([
       import("../src/lib/firebase-admin"),
       import("../src/lib/mcp/tokens"),
       import("../src/lib/mcp/server"),
       import("@modelcontextprotocol/sdk/client/index.js"),
       import("@modelcontextprotocol/sdk/inMemory.js"),
+      import("../src/lib/mcp/oauth"),
     ]);
 
   const auth = getAdminAuth();
@@ -152,5 +153,148 @@ test("MCP tokens and tool permissions against the emulators", { skip: !hasEmulat
       last = await tokens.authenticateMcpRequest(`Bearer ${busy}`, now + i);
     }
     assert.equal(last && !last.ok && last.status, 429);
+  });
+
+  await t.test("OAuth: register, consent, PKCE exchange, refresh rotation, revocation", async () => {
+    await db.collection("users").doc(uid).update({ role: "admin" });
+    const resource = "https://ca.example/api/mcp";
+    const client = await oauth.registerOAuthClient(
+      oauth.parseClientRegistration({ client_name: "Claude Code", redirect_uris: ["http://localhost:4567/callback"] }),
+    );
+
+    const verifier = "v".repeat(64);
+    const challenge = oauth.sha256Base64Url(verifier);
+    const baseParams = {
+      response_type: "code",
+      client_id: client.client_id,
+      redirect_uri: "http://localhost:4567/callback",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      state: "xyz",
+      resource,
+    };
+
+    // 未知 client 與不符的 redirect_uri 不會被導回
+    const unknown = await oauth.validateAuthorizeRequest({ ...baseParams, client_id: "nope" }, resource);
+    assert.equal(!unknown.ok && unknown.kind, "fatal");
+    const badRedirect = await oauth.validateAuthorizeRequest(
+      { ...baseParams, redirect_uri: "https://evil.example/cb" },
+      resource,
+    );
+    assert.equal(!badRedirect.ok && badRedirect.kind, "fatal");
+    const noPkce = await oauth.validateAuthorizeRequest({ ...baseParams, code_challenge_method: "plain" }, resource);
+    assert.equal(!noPkce.ok && noPkce.kind, "redirect");
+    const wrongResource = await oauth.validateAuthorizeRequest(
+      { ...baseParams, resource: "https://other.example/api/mcp" },
+      resource,
+    );
+    assert.ok(!wrongResource.ok && wrongResource.kind === "redirect" && wrongResource.redirectTo.includes("invalid_target"));
+
+    const valid = await oauth.validateAuthorizeRequest(baseParams, resource);
+    assert.ok(valid.ok);
+    assert.deepEqual(valid.request.scopes, ["read", "posts:write", "forms:write"]);
+
+    const issueCode = () =>
+      oauth.createAuthorizationCode({
+        request: valid.request,
+        scopes: ["read", "posts:write"],
+        ownerUid: uid,
+        ownerEmail: `${uid}@gs.ncku.edu.tw`,
+      });
+
+    // 錯的 verifier 不行，而且授權碼用過就作廢
+    const code1 = await issueCode();
+    await assert.rejects(
+      oauth.exchangeAuthorizationCode({
+        code: code1,
+        clientId: client.client_id,
+        redirectUri: baseParams.redirect_uri,
+        codeVerifier: "w".repeat(64),
+      }),
+      /PKCE/,
+    );
+    await assert.rejects(
+      oauth.exchangeAuthorizationCode({
+        code: code1,
+        clientId: client.client_id,
+        redirectUri: baseParams.redirect_uri,
+        codeVerifier: verifier,
+      }),
+      /invalid or already used/,
+    );
+
+    const code2 = await issueCode();
+    const tokens1 = await oauth.exchangeAuthorizationCode({
+      code: code2,
+      clientId: client.client_id,
+      redirectUri: baseParams.redirect_uri,
+      codeVerifier: verifier,
+      resource,
+    });
+    assert.equal(tokens1.scope, "read posts:write");
+    assert.ok(tokens1.expires_in <= 3600);
+
+    const authed = await tokens.authenticateMcpRequest(`Bearer ${tokens1.access_token}`);
+    assert.ok(authed.ok);
+    assert.equal(authed.context.kind, "oauth");
+    assert.deepEqual(authed.context.scopes, ["read", "posts:write"]);
+    assert.ok(authed.context.grantId);
+    const grantId = authed.context.grantId!;
+
+    // 換新：舊的存取 token 失效，新的可用
+    const tokens2 = await oauth.refreshAccessToken({ refreshToken: tokens1.refresh_token, clientId: client.client_id });
+    assert.equal((await tokens.authenticateMcpRequest(`Bearer ${tokens1.access_token}`)).ok, false);
+    assert.equal((await tokens.authenticateMcpRequest(`Bearer ${tokens2.access_token}`)).ok, true);
+
+    // 不能擴大權限
+    await assert.rejects(
+      oauth.refreshAccessToken({ refreshToken: tokens2.refresh_token, clientId: client.client_id, scope: "read delete" }),
+      /exceeds/,
+    );
+
+    // 舊 refresh token 被重用 → 整個授權撤銷
+    await assert.rejects(
+      oauth.refreshAccessToken({ refreshToken: tokens1.refresh_token, clientId: client.client_id }),
+      /already used/,
+    );
+    assert.equal((await tokens.authenticateMcpRequest(`Bearer ${tokens2.access_token}`)).ok, false);
+    await assert.rejects(oauth.refreshAccessToken({ refreshToken: tokens2.refresh_token, clientId: client.client_id }));
+
+    const grants = await oauth.listOAuthGrants();
+    const listed = grants.find((g) => g.id === grantId);
+    assert.ok(listed?.revoked_at);
+    assert.equal(listed?.redirect_host, "localhost:4567");
+
+    // 後台撤銷、降級都讓授權失效
+    const code3 = await issueCode();
+    const tokens3 = await oauth.exchangeAuthorizationCode({
+      code: code3,
+      clientId: client.client_id,
+      redirectUri: baseParams.redirect_uri,
+      codeVerifier: verifier,
+    });
+    const grant3 = (await tokens.authenticateMcpRequest(`Bearer ${tokens3.access_token}`)) as { ok: true; context: { grantId: string } };
+    await db.collection("users").doc(uid).update({ role: "club_member" });
+    await assert.rejects(
+      oauth.refreshAccessToken({ refreshToken: tokens3.refresh_token, clientId: client.client_id }),
+      /no longer an admin/,
+    );
+    assert.equal((await tokens.authenticateMcpRequest(`Bearer ${tokens3.access_token}`)).ok, false);
+    await db.collection("users").doc(uid).update({ role: "admin" });
+    assert.equal(await oauth.revokeOAuthGrant(grant3.context.grantId), true);
+    assert.equal((await tokens.authenticateMcpRequest(`Bearer ${tokens3.access_token}`)).ok, false);
+
+    // RFC 7009 撤銷 refresh token
+    const code4 = await issueCode();
+    const tokens4 = await oauth.exchangeAuthorizationCode({
+      code: code4,
+      clientId: client.client_id,
+      redirectUri: baseParams.redirect_uri,
+      codeVerifier: verifier,
+    });
+    await oauth.revokeOAuthToken(tokens4.refresh_token, "someone-else");
+    assert.equal((await tokens.authenticateMcpRequest(`Bearer ${tokens4.access_token}`)).ok, true);
+    await oauth.revokeOAuthToken(tokens4.refresh_token, client.client_id);
+    assert.equal((await tokens.authenticateMcpRequest(`Bearer ${tokens4.access_token}`)).ok, false);
   });
 });

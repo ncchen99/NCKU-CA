@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { KeyIcon, ClipboardDocumentIcon } from "@heroicons/react/24/outline";
+import { KeyIcon, ClipboardDocumentIcon, CpuChipIcon } from "@heroicons/react/24/outline";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -46,6 +46,18 @@ interface TokensResponse {
   max_ttl_days: number;
 }
 
+interface GrantRecord {
+  id: string;
+  client_name: string;
+  redirect_host: string;
+  owner_email: string;
+  scopes: string[];
+  created_at: string | null;
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+}
+
 interface AuditLog {
   id: string;
   token_name: string;
@@ -68,7 +80,7 @@ function formatDateTime(iso: string | null): string {
   });
 }
 
-function tokenState(token: TokenRecord): { label: string; variant: "success" | "warning" | "neutral" } {
+function tokenState(token: Pick<TokenRecord, "revoked_at" | "expires_at">): { label: string; variant: "success" | "warning" | "neutral" } {
   if (token.revoked_at) return { label: "已撤銷", variant: "neutral" };
   if (token.expires_at && new Date(token.expires_at).getTime() <= Date.now()) {
     return { label: "已過期", variant: "neutral" };
@@ -85,6 +97,8 @@ const OUTCOME_LABEL: Record<AuditLog["outcome"], string> = {
 export default function McpTokensPage() {
   const [data, setData] = useState<TokensResponse | null>(null);
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [grants, setGrants] = useState<GrantRecord[]>([]);
+  const [revokeGrantTarget, setRevokeGrantTarget] = useState<GrantRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -110,12 +124,14 @@ export default function McpTokensPage() {
       setError(null);
     }
     try {
-      const [tokens, audit] = await Promise.all([
+      const [tokens, audit, oauth] = await Promise.all([
         adminFetch<TokensResponse>("/api/admin/mcp-tokens"),
         adminFetch<{ logs: AuditLog[] }>("/api/admin/mcp-tokens/audit?limit=50"),
+        adminFetch<{ grants: GrantRecord[] }>("/api/admin/mcp-oauth-grants"),
       ]);
       setData(tokens);
       setLogs(audit.logs);
+      setGrants(oauth.grants);
     } catch (err) {
       const message = err instanceof Error ? err.message : "無法載入 MCP 金鑰";
       if (background) toast(message, "error");
@@ -189,6 +205,21 @@ export default function McpTokensPage() {
     }
   };
 
+  const handleRevokeGrant = async () => {
+    if (!revokeGrantTarget) return;
+    setRevokeLoading(true);
+    try {
+      await adminFetch(`/api/admin/mcp-oauth-grants/${revokeGrantTarget.id}`, { method: "DELETE" });
+      toast("已撤銷這個 AI 工具的授權", "success");
+      setRevokeGrantTarget(null);
+      await fetchAll(true);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "撤銷失敗", "error");
+    } finally {
+      setRevokeLoading(false);
+    }
+  };
+
   const copy = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -205,7 +236,7 @@ export default function McpTokensPage() {
     <>
       <AdminPageHeader
         title="AI 代理人（MCP）"
-        subtitle="讓 Claude 等 AI 代理人透過 MCP 協助撰寫文章與表單草稿；每把金鑰都可隨時撤銷"
+        subtitle="讓 Claude 等 AI 代理人透過 MCP 協助撰寫文章與表單草稿；每個授權和金鑰都可隨時撤銷"
         count={!loading && !error ? data?.tokens.length : undefined}
         action={
           <Button onClick={openCreate} disabled={loading || !!error}>
@@ -223,13 +254,15 @@ export default function McpTokensPage() {
       ) : data ? (
         <div className="mt-6 space-y-6">
           {!data.enabled && (
-            <AdminErrorBanner message="MCP 端點目前未啟用。需在部署環境變數設定 MCP_ENABLED=true 並重新部署後，金鑰才能連線。" />
+            <AdminErrorBanner message="MCP 端點目前未啟用。需在部署環境變數設定 MCP_ENABLED=true 並重新部署後，AI 工具才能連線。" />
           )}
 
           <Card className="p-5">
             <p className="text-sm font-semibold text-neutral-950">連線資訊</p>
             <p className="mt-1 text-[13px] text-neutral-500">
-              在 MCP 用戶端新增「遠端 HTTP」伺服器，網址填下面這個，並在 Header 加上
+              在 AI 工具新增「遠端 HTTP」MCP 伺服器，網址填下面這個。支援 MCP 登入的工具（Claude、Claude
+              Code、Cursor 等）會自動開啟登入頁，用管理員帳號登入並勾選權限就完成。
+              不支援登入的工具，再到下方建立金鑰，並在 Header 加上
               <code className="mx-1 rounded bg-neutral-100 px-1">Authorization: Bearer 你的金鑰</code>。
             </p>
             <div className="mt-3 flex items-center gap-2">
@@ -247,6 +280,60 @@ export default function McpTokensPage() {
             </div>
           </Card>
 
+          <div>
+            <p className="text-sm font-semibold text-neutral-950">已登入授權的 AI 工具</p>
+            {grants.length === 0 ? (
+              <p className="mt-2 text-[13px] text-neutral-500">還沒有 AI 工具透過登入取得授權。</p>
+            ) : (
+              <div className="mt-3 space-y-3">
+                {grants.map((grant) => {
+                  const state = tokenState(grant);
+                  const active = state.label === "有效";
+                  return (
+                    <Card key={grant.id} className="px-5 py-4">
+                      <div className="flex items-start gap-4">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-neutral-100">
+                          <CpuChipIcon className="h-5 w-5 text-neutral-500" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-semibold text-neutral-950">{grant.client_name}</h3>
+                            <Badge variant={state.variant}>{state.label}</Badge>
+                            <span className="font-mono text-[12px] text-neutral-400">{grant.redirect_host}</span>
+                          </div>
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {grant.scopes.map((scope) => (
+                              <span
+                                key={scope}
+                                className="rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-600"
+                              >
+                                {scopeLabel(scope)}
+                              </span>
+                            ))}
+                          </div>
+                          <p className="mt-2 text-[12px] text-neutral-400">
+                            授權者 {grant.owner_email || "—"} · 授權於 {formatDateTime(grant.created_at)} · 到期{" "}
+                            {formatDateTime(grant.expires_at)} · 最後使用 {formatDateTime(grant.last_used_at)}
+                          </p>
+                        </div>
+                        {active && (
+                          <button
+                            type="button"
+                            onClick={() => setRevokeGrantTarget(grant)}
+                            className="rounded-full border border-border px-3 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50"
+                          >
+                            撤銷
+                          </button>
+                        )}
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <p className="text-sm font-semibold text-neutral-950">手動金鑰</p>
           {data.tokens.length === 0 ? (
             <AdminEmptyState message="尚未建立任何 MCP 金鑰" />
           ) : (
@@ -418,6 +505,17 @@ export default function McpTokensPage() {
         onConfirm={handleRevoke}
         title={`撤銷「${revokeTarget?.name ?? ""}」？`}
         description="撤銷後使用這把金鑰的 AI 代理人會立即失去存取權，無法復原。"
+        confirmLabel="撤銷"
+        variant="danger"
+        loading={revokeLoading}
+      />
+
+      <ConfirmDialog
+        open={!!revokeGrantTarget}
+        onClose={() => setRevokeGrantTarget(null)}
+        onConfirm={handleRevokeGrant}
+        title={`撤銷「${revokeGrantTarget?.client_name ?? ""}」的授權？`}
+        description="撤銷後這個 AI 工具會立即失去存取權，要再使用需重新登入授權。"
         confirmLabel="撤銷"
         variant="danger"
         loading={revokeLoading}

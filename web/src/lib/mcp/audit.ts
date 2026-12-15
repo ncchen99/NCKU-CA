@@ -54,6 +54,7 @@ export async function writeMcpAuditLog(entry: {
       .collection(MCP_AUDIT_COLLECTION)
       .add({
         token_id: entry.context.tokenId,
+        grant_id: entry.context.grantId ?? null,
         token_name: entry.context.tokenName,
         token_hint: entry.context.tokenHint,
         owner_uid: entry.context.ownerUid,

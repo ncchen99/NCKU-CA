@@ -1,0 +1,132 @@
+"use client";
+
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+
+interface ScopeOption {
+  scope: string;
+  label: string;
+  description: string;
+  risky: boolean;
+}
+
+interface ConsentFormProps {
+  clientName: string;
+  redirectLabel: string;
+  redirectIsLocal: boolean;
+  adminEmail: string;
+  params: Record<string, string>;
+  requestedScopes: string[];
+  scopes: ScopeOption[];
+}
+
+export function ConsentForm({
+  clientName,
+  redirectLabel,
+  redirectIsLocal,
+  adminEmail,
+  params,
+  requestedScopes,
+  scopes,
+}: ConsentFormProps) {
+  const [selected, setSelected] = useState<string[]>(requestedScopes);
+  const [submitting, setSubmitting] = useState<"approve" | "deny" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<"approve" | "deny" | null>(null);
+
+  const toggle = (scope: string) =>
+    setSelected((prev) => (prev.includes(scope) ? prev.filter((s) => s !== scope) : [...prev, scope]));
+
+  const submit = async (decision: "approve" | "deny") => {
+    if (decision === "approve" && selected.length === 0) {
+      setError("請至少勾選一個權限");
+      return;
+    }
+    setSubmitting(decision);
+    setError(null);
+    try {
+      const response = await fetch("/api/oauth/authorize", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ params, decision, scopes: selected }),
+      });
+      const body = (await response.json().catch(() => ({}))) as { redirect_to?: string; error?: string };
+      if (!response.ok || !body.redirect_to) {
+        setError(body.error ?? "授權失敗，請回到 AI 工具重新連線");
+        return;
+      }
+      setDone(decision);
+      window.location.assign(body.redirect_to);
+    } catch {
+      setError("網路連線失敗，請再試一次");
+    } finally {
+      setSubmitting(null);
+    }
+  };
+
+  if (done) {
+    return (
+      <div className="rounded-lg bg-white p-6 shadow-[0_0_0_1px_rgba(10,10,10,0.08)]">
+        <h1 className="text-lg font-semibold text-neutral-950">
+          {done === "approve" ? "已授權，可以回到 AI 工具了" : "已拒絕這次連線"}
+        </h1>
+        <p className="mt-2 text-sm text-neutral-600">這個分頁可以關掉。之後可在後台「AI 代理人」頁面隨時撤銷授權。</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-lg bg-white p-6 shadow-[0_0_0_1px_rgba(10,10,10,0.08)]">
+      <p className="text-[13px] text-neutral-500">成大社聯會後台</p>
+      <h1 className="mt-1 text-lg font-semibold text-neutral-950">
+        允許「{clientName}」以你的身分操作後台？
+      </h1>
+      <p className="mt-2 text-[13px] text-neutral-500">
+        工具名稱由工具自行填寫，請確認這是你剛剛在電腦上要連線的 AI 工具。授權完成後會回到
+        <span className="mx-1 font-mono text-neutral-800">{redirectLabel}</span>
+        {redirectIsLocal ? "（你自己電腦上的程式）" : ""}。
+      </p>
+      <p className="mt-1 text-[13px] text-neutral-500">登入帳號：{adminEmail || "—"}</p>
+
+      <div className="mt-5">
+        <p className="text-sm font-medium text-neutral-950">它可以做的事</p>
+        <p className="mt-0.5 text-[12px] text-neutral-500">預設只有讀取和寫草稿，其他權限請只在需要時勾選。</p>
+        <div className="mt-3 space-y-2">
+          {scopes.map((scope) => (
+            <label key={scope.scope} className="flex cursor-pointer items-start gap-3 rounded-lg px-1 py-1">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={selected.includes(scope.scope)}
+                onChange={() => toggle(scope.scope)}
+              />
+              <span>
+                <span className="text-sm text-neutral-950">{scope.label}</span>
+                {scope.risky && (
+                  <span className="ml-2 rounded-full bg-red-50 px-2 py-0.5 text-[11px] text-red-700">
+                    影響公開網站或個資
+                  </span>
+                )}
+                <span className="block text-[12px] text-neutral-500">{scope.description}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      {error && <p className="mt-4 rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-700">{error}</p>}
+
+      <p className="mt-5 text-[12px] text-neutral-500">
+        授權最長 90 天，每次操作都會留下紀錄，可在後台「AI 代理人」頁面隨時撤銷。
+      </p>
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="ghost" onClick={() => submit("deny")} disabled={submitting !== null}>
+          {submitting === "deny" ? "處理中…" : "拒絕"}
+        </Button>
+        <Button onClick={() => submit("approve")} disabled={submitting !== null}>
+          {submitting === "approve" ? "處理中…" : "允許"}
+        </Button>
+      </div>
+    </div>
+  );
+}

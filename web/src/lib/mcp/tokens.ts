@@ -20,6 +20,24 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const TOKEN_PATTERN = /^nckuca_mcp_[A-Za-z0-9_-]{43}$/;
 
+/**
+ * OAuth 登入流程發出的存取 token（1 小時有效），和手動金鑰分開存放，
+ * 但驗證方式相同：只存雜湊、檢查到期與撤銷、計算頻率、確認擁有者仍是管理員。
+ * 授權（grant）被撤銷時，底下的存取 token 一併失效。
+ */
+export const MCP_OAUTH_ACCESS_TOKENS_COLLECTION = "mcp_oauth_access_tokens";
+export const MCP_OAUTH_GRANTS_COLLECTION = "mcp_oauth_grants";
+export const MCP_OAUTH_ACCESS_TOKEN_PREFIX = "nckuca_mcpa_";
+const OAUTH_ACCESS_TOKEN_PATTERN = /^nckuca_mcpa_[A-Za-z0-9_-]{43}$/;
+
+export function generateOAuthAccessToken(): string {
+  return `${MCP_OAUTH_ACCESS_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
+}
+
+export function isWellFormedOAuthAccessToken(token: string): boolean {
+  return OAUTH_ACCESS_TOKEN_PATTERN.test(token);
+}
+
 export function generateMcpToken(): string {
   return `${MCP_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
 }
@@ -38,12 +56,15 @@ export function parseBearerToken(header: string | null | undefined): string | nu
   const match = /^Bearer\s+(\S+)\s*$/i.exec(header);
   if (!match) return null;
   const token = match[1];
-  return isWellFormedMcpToken(token) ? token : null;
+  return isWellFormedMcpToken(token) || isWellFormedOAuthAccessToken(token) ? token : null;
 }
 
 /** 金鑰顯示用的辨識碼，例如 `nckuca_mcp_Ab3x…` */
 export function mcpTokenHint(token: string): string {
-  return `${token.slice(0, MCP_TOKEN_PREFIX.length + 4)}…`;
+  const prefix = token.startsWith(MCP_OAUTH_ACCESS_TOKEN_PREFIX)
+    ? MCP_OAUTH_ACCESS_TOKEN_PREFIX
+    : MCP_TOKEN_PREFIX;
+  return `${token.slice(0, prefix.length + 4)}…`;
 }
 
 export function clampTtlDays(days: unknown): number {
@@ -142,6 +163,10 @@ export async function revokeMcpToken(id: string): Promise<boolean> {
 }
 
 export interface McpAuthContext {
+  /** key：後台手動建立的金鑰；oauth：AI 工具經登入同意取得的 token */
+  kind: "key" | "oauth";
+  /** OAuth 授權 ID（kind 為 oauth 時才有） */
+  grantId: string | null;
   tokenId: string;
   tokenName: string;
   tokenHint: string;
@@ -164,14 +189,28 @@ export async function authenticateMcpRequest(
   const token = parseBearerToken(authorizationHeader);
   if (!token) return { ok: false, status: 401, error: "缺少或格式錯誤的 MCP 金鑰" };
 
+  const isOAuth = isWellFormedOAuthAccessToken(token);
   const id = hashMcpToken(token);
   const db = getAdminDb();
-  const ref = db.collection(MCP_TOKENS_COLLECTION).doc(id);
+  const ref = db
+    .collection(isOAuth ? MCP_OAUTH_ACCESS_TOKENS_COLLECTION : MCP_TOKENS_COLLECTION)
+    .doc(id);
 
   const result = await db.runTransaction(async (tx): Promise<McpAuthResult> => {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists) return { ok: false, status: 401, error: "MCP 金鑰無效" };
     const data = snapshot.data() ?? {};
+
+    let grantRef: FirebaseFirestore.DocumentReference | null = null;
+    if (isOAuth) {
+      const grantId = typeof data.grant_id === "string" ? data.grant_id : "";
+      if (!grantId) return { ok: false, status: 401, error: "MCP 金鑰無效" };
+      grantRef = db.collection(MCP_OAUTH_GRANTS_COLLECTION).doc(grantId);
+      const grant = await tx.get(grantRef);
+      if (!grant.exists || grant.data()?.revoked_at) {
+        return { ok: false, status: 401, error: "這個 AI 工具的授權已撤銷" };
+      }
+    }
 
     if (data.revoked_at) return { ok: false, status: 401, error: "MCP 金鑰已撤銷" };
     const expiresAt = data.expires_at instanceof Timestamp ? data.expires_at.toMillis() : 0;
@@ -193,11 +232,14 @@ export async function authenticateMcpRequest(
       rate: decision.next,
       last_used_at: FieldValue.serverTimestamp(),
     });
+    if (grantRef) tx.update(grantRef, { last_used_at: FieldValue.serverTimestamp() });
 
     const record = toRecord(snapshot.id, data);
     return {
       ok: true,
       context: {
+        kind: isOAuth ? "oauth" : "key",
+        grantId: grantRef?.id ?? null,
         tokenId: snapshot.id,
         tokenName: record.name,
         tokenHint: record.token_hint,

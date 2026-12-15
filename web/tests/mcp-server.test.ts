@@ -190,6 +190,8 @@ test("MCP server only lists the tools the token's scopes allow", async (t) => {
 
   async function listTools(scopes: string[]) {
     const server = buildMcpServer({
+      kind: "key",
+      grantId: null,
       tokenId: "t",
       tokenName: "test",
       tokenHint: "nckuca_mcp_xxxx…",
