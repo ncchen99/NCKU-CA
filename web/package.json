@@ -14,7 +14,12 @@
     "backfill:club-name-custom": "npx tsx ../scripts/backfill-club-name-custom.ts",
     "backfill:deposit-created-at": "npx tsx ../scripts/backfill-deposit-created-at.ts",
     "form:add-custom-club-name-field": "npx tsx ../scripts/add-custom-club-name-field.ts",
-    "search:zh-fold-map": "npx tsx ../scripts/generate-zh-fold-map.ts"
+    "search:zh-fold-map": "npx tsx ../scripts/generate-zh-fold-map.ts",
+    "emulators": "npx -y firebase-tools@14 emulators:start --only auth,firestore --project demo-ncku --config ../firebase.json",
+    "seed:emulator": "npx tsx tests/emulator/seed-cli.ts",
+    "test:rules": "npx -y firebase-tools@14 emulators:exec --only auth,firestore --project demo-ncku --config ../firebase.json \"npx tsx --test tests/firestore-rules.emulator.test.ts\"",
+    "test:emulator": "npx -y firebase-tools@14 emulators:exec --only auth,firestore --project demo-ncku --config ../firebase.json \"npx tsx --test tests/*.test.ts\"",
+    "test:e2e": "npx -y firebase-tools@14 emulators:exec --only auth,firestore --project demo-ncku --config ../firebase.json \"npx playwright test\""
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1016.0",
@@ -51,6 +56,7 @@
     "zustand": "^5.0.12"
   },
   "devDependencies": {
+    "@playwright/test": "1.56",
     "@tailwindcss/postcss": "^4",
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^20",
