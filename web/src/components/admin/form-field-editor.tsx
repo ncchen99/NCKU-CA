@@ -782,13 +782,19 @@ function ActiveCard({
 interface FormFieldEditorProps {
   fields: FormFieldType[];
   onChange: (fields: FormFieldType[]) => void;
+  /** 浮動工具列黏住的位置（頁面上方有固定列時往下推） */
+  stickyTopClass?: string;
 }
 
 /**
  * Google 表單風格的題目編輯器：
  * 一次只展開一題，其他題目收合成預覽；少用的設定收在每題的「⋮」選單。
  */
-export function FormFieldEditor({ fields, onChange }: FormFieldEditorProps) {
+export function FormFieldEditor({
+  fields,
+  onChange,
+  stickyTopClass = "top-0",
+}: FormFieldEditorProps) {
   const sortedFields = sortFields(fields);
 
   // 欄位 id 可以被改名，所以另外配一個穩定的 key，避免改名時卡片重建、游標跳掉
@@ -998,7 +1004,7 @@ export function FormFieldEditor({ fields, onChange }: FormFieldEditorProps) {
 
       {/* 浮動工具列：跟著畫面捲動，新題目插在目前選取的題目下方 */}
       {sortedFields.length > 0 && (
-        <div className="sticky top-0 hidden shrink-0 md:block">{toolbar}</div>
+        <div className={`sticky ${stickyTopClass} hidden shrink-0 md:block`}>{toolbar}</div>
       )}
     </div>
   );
