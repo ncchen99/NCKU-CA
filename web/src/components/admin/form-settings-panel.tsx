@@ -146,7 +146,7 @@ export function FormSettingsPanel({
           {deadlineOn && (
             <input
               type="datetime-local"
-              className={`${inputBase} sm:w-72`}
+              className={`${inputBase} sm:!w-72`}
               value={value.closes_at}
               onChange={(e) => onChange({ closes_at: e.target.value })}
             />
@@ -171,7 +171,7 @@ export function FormSettingsPanel({
                 <input
                   type="number"
                   min={0}
-                  className={`${inputBase} w-40`}
+                  className={`${inputBase} !w-40`}
                   value={value.deposit_amount}
                   onChange={(e) => onChange({ deposit_amount: e.target.value })}
                   placeholder="金額"
@@ -210,12 +210,13 @@ export function FormSettingsPanel({
           title="表單分類"
           description="用於後台列表的分類與篩選；套用模板時已自動選好，通常不用改"
           control={
-            <AppSelect
-              value={value.form_type}
-              onChange={(v) => onChange({ form_type: v })}
-              options={formTypeOptions}
-              className="w-44"
-            />
+            <div className="w-48 shrink-0">
+              <AppSelect
+                value={value.form_type}
+                onChange={(v) => onChange({ form_type: v })}
+                options={formTypeOptions}
+              />
+            </div>
           }
         />
       </div>

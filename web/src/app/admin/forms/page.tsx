@@ -313,7 +313,6 @@ export default function FormsPage() {
     if (!draft.title.trim()) {
       setTitleMissing(true);
       setFormModalTab("questions");
-      setModalError("請輸入表單名稱");
       return;
     }
     setModalLoading(true);

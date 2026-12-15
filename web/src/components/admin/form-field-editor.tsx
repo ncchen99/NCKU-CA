@@ -289,9 +289,13 @@ function CollapsedCard({
                 <ul className="space-y-1">
                   {options.slice(0, 3).map((opt, i) => (
                     <li key={i} className="flex items-center gap-2">
-                      <span
-                        className={`inline-block h-3 w-3 shrink-0 border border-neutral-300 ${field.type === "checkbox" ? "rounded-sm" : "rounded-full"}`}
-                      />
+                      {field.type === "select" ? (
+                        <span className="w-3 shrink-0 text-right">{i + 1}.</span>
+                      ) : (
+                        <span
+                          className={`inline-block h-3 w-3 shrink-0 border border-neutral-300 ${field.type === "checkbox" ? "rounded-sm" : "rounded-full"}`}
+                        />
+                      )}
                       <span className="truncate text-neutral-500">{opt}</span>
                     </li>
                   ))}
