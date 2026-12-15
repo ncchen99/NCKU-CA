@@ -19,7 +19,6 @@ import {
   AdminErrorState,
   AdminErrorBanner,
   FullPageFormModal,
-  FormField,
   ConfirmDialog,
   AdminDataTable,
   adminSortableHeader,
@@ -28,6 +27,10 @@ import {
 } from "@/components/admin/shared";
 import { FormFieldEditor } from "@/components/admin/form-field-editor";
 import { FormTemplatePicker } from "@/components/admin/form-template-picker";
+import {
+  FormSettingsPanel,
+  FormSettingsSummary,
+} from "@/components/admin/form-settings-panel";
 import { formatTimestamp, adminFetch, timestampToMs } from "@/lib/admin-utils";
 import {
   getAdminForms,
@@ -111,12 +114,6 @@ const formTypeOptions = Object.entries(formTypeLabels).map(([value, label]) => (
   label,
 }));
 
-const statusOptions = [
-  { value: "draft", label: "草稿" },
-  { value: "open", label: "開放中" },
-  { value: "closed", label: "已關閉" },
-];
-
 const tabs: TabItem<FormStatus>[] = [
   { key: "all", label: "全部" },
   { key: "open", label: "開放中" },
@@ -156,7 +153,8 @@ export default function FormsPage() {
   const [deleteLoading, setDeleteLoading] = useState(false);
 
   /* ── Active tab for form modal ── */
-  const [formModalTab, setFormModalTab] = useState<"basic" | "fields">("basic");
+  const [formModalTab, setFormModalTab] = useState<"questions" | "settings">("questions");
+  const [titleMissing, setTitleMissing] = useState(false);
 
   const fetchForms = useCallback(async (background = false) => {
     if (!background) setLoading(true);
@@ -221,14 +219,16 @@ export default function FormsPage() {
 
     setShowTemplatePicker(false);
     setModalOpen(true);
-    setFormModalTab("basic");
+    setFormModalTab("questions");
+    setTitleMissing(false);
   }
 
   function handleTemplateSkip() {
     setDraft(EMPTY_DRAFT);
     setShowTemplatePicker(false);
     setModalOpen(true);
-    setFormModalTab("basic");
+    setFormModalTab("questions");
+    setTitleMissing(false);
   }
 
   /* ── Create modal ── */
@@ -236,14 +236,16 @@ export default function FormsPage() {
     setEditingForm(null);
     setDraft(EMPTY_DRAFT);
     setModalError(null);
-    setFormModalTab("basic");
+    setFormModalTab("questions");
+    setTitleMissing(false);
     // Show template picker for new forms
     setShowTemplatePicker(true);
   }
 
   const openEditModal = useCallback(async (form: Form) => {
     setModalError(null);
-    setFormModalTab("basic");
+    setFormModalTab("questions");
+    setTitleMissing(false);
     setShowTemplatePicker(false);
     setModalOpen(true);
     setFormFetching(true);
@@ -309,6 +311,8 @@ export default function FormsPage() {
 
   async function handleSubmit() {
     if (!draft.title.trim()) {
+      setTitleMissing(true);
+      setFormModalTab("questions");
       setModalError("請輸入表單名稱");
       return;
     }
@@ -383,6 +387,7 @@ export default function FormsPage() {
   }
 
   function updateDraft(patch: Partial<FormDraft>) {
+    if (patch.title?.trim()) setTitleMissing(false);
     setDraft((prev) => ({ ...prev, ...patch }));
   }
 
@@ -572,161 +577,80 @@ export default function FormsPage() {
       >
         {modalError && <AdminErrorBanner message={modalError} />}
 
-        {/* Inner tabs: basic / fields */}
-        <div className="mb-4 flex items-center gap-1 rounded-lg bg-neutral-100 p-1">
-          <button
-            type="button"
-            onClick={() => setFormModalTab("basic")}
-            className={`flex-1 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${formModalTab === "basic"
-              ? "bg-white text-neutral-950 shadow-sm"
-              : "text-neutral-500 hover:text-neutral-700"
-              }`}
-          >
-            基本設定
-          </button>
-          <button
-            type="button"
-            onClick={() => setFormModalTab("fields")}
-            className={`flex-1 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${formModalTab === "fields"
-              ? "bg-white text-neutral-950 shadow-sm"
-              : "text-neutral-500 hover:text-neutral-700"
-              }`}
-          >
-            欄位編輯
-            {draft.fields.length > 0 && (
-              <span className="ml-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary">
-                {draft.fields.length}
-              </span>
-            )}
-          </button>
+        {/* Google 表單式的兩個分頁：題目 / 設定 */}
+        <div className="-mt-1 mb-2 flex items-center justify-center gap-6 border-b border-border">
+          {(
+            [
+              { key: "questions", label: "問題", count: draft.fields.length },
+              { key: "settings", label: "設定" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setFormModalTab(tab.key)}
+              className={`-mb-px border-b-2 px-2 pb-2.5 pt-1 text-[14px] font-medium transition-colors ${formModalTab === tab.key
+                ? "border-primary text-primary"
+                : "border-transparent text-neutral-500 hover:text-neutral-800"
+                }`}
+            >
+              {tab.label}
+              {"count" in tab && tab.count > 0 && (
+                <span className="ml-1.5 text-[12px] font-normal text-neutral-400">
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          ))}
         </div>
 
-        {formModalTab === "basic" ? (
-          <>
-            <FormField
-              label="表單名稱"
-              required
-              value={draft.title}
-              onChange={(e) =>
-                updateDraft({
-                  title: (e.target as HTMLInputElement).value,
-                })
-              }
-              placeholder="請輸入表單名稱"
-            />
-
-            <FormField
-              as="textarea"
-              label="描述"
-              value={draft.description}
-              onChange={(e) =>
-                updateDraft({
-                  description: (e.target as HTMLTextAreaElement).value,
-                })
-              }
-              placeholder="表單說明（選填）"
-            />
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <FormField
-                as="select"
-                label="表單類型"
-                required
-                value={draft.form_type}
-                onChange={(e) =>
-                  updateDraft({
-                    form_type: (e.target as HTMLSelectElement)
-                      .value as Form["form_type"],
-                  })
-                }
-                options={formTypeOptions}
-              />
-
-              <FormField
-                as="select"
-                label="狀態"
-                required
-                value={draft.status}
-                onChange={(e) =>
-                  updateDraft({
-                    status: (e.target as HTMLSelectElement)
-                      .value as Form["status"],
-                  })
-                }
-                options={statusOptions}
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              <FormField
-                as="select"
-                label="需要保證金"
-                value={draft.deposit_required ? "yes" : "no"}
-                onChange={(e) =>
-                  updateDraft({
-                    deposit_required:
-                      (e.target as HTMLSelectElement).value === "yes",
-                  })
-                }
-                options={[
-                  { value: "no", label: "否" },
-                  { value: "yes", label: "是" },
-                ]}
-              />
-
-              {draft.deposit_required && (
-                <FormField
-                  label="保證金金額"
-                  type="number"
-                  min={0}
-                  value={draft.deposit_amount}
-                  onChange={(e) =>
-                    updateDraft({
-                      deposit_amount: (e.target as HTMLInputElement).value,
-                    })
-                  }
-                  placeholder="輸入金額"
-                  hint="單位：新台幣"
+        {formModalTab === "questions" ? (
+          <div className="mx-auto max-w-3xl space-y-3">
+            {/* 標題卡：直接在這裡改名稱與說明，就像填寫者看到的樣子 */}
+            <div className="overflow-hidden rounded-xl border border-border bg-white shadow-[0_1px_3px_rgba(10,10,10,0.04)]">
+              <div className="h-2 bg-primary" />
+              <div className="space-y-2 px-5 pb-4 pt-4 sm:px-6">
+                <input
+                  type="text"
+                  value={draft.title}
+                  onChange={(e) => updateDraft({ title: e.target.value })}
+                  placeholder="未命名表單"
+                  aria-label="表單名稱"
+                  className={`block w-full border-0 border-b bg-transparent px-0 pb-2 text-[24px] font-semibold tracking-tight text-neutral-950 outline-none transition-colors placeholder:text-neutral-300 focus:border-primary ${titleMissing ? "border-red-400" : "border-transparent hover:border-neutral-200"}`}
                 />
-              )}
+                {titleMissing && (
+                  <p className="text-xs text-red-500">請輸入表單名稱</p>
+                )}
+                <textarea
+                  value={draft.description}
+                  onChange={(e) => updateDraft({ description: e.target.value })}
+                  placeholder="表單說明（選填）"
+                  aria-label="表單說明"
+                  rows={Math.min(6, Math.max(1, draft.description.split("\n").length))}
+                  className="block w-full resize-none border-0 border-b border-transparent bg-transparent px-0 py-1 text-[14px] text-neutral-700 outline-none transition-colors placeholder:text-neutral-400 hover:border-neutral-200 focus:border-primary"
+                />
+                <div className="pt-1">
+                  <FormSettingsSummary
+                    value={draft}
+                    onOpenSettings={() => setFormModalTab("settings")}
+                  />
+                </div>
+              </div>
             </div>
 
-            {draft.deposit_required && (
-              <FormField
-                as="select"
-                label="保證金綁定模式"
-                value={draft.deposit_binding_mode}
-                onChange={(e) =>
-                  updateDraft({
-                    deposit_binding_mode: (e.target as HTMLSelectElement)
-                      .value as "linked_to_response" | "independent",
-                  })
-                }
-                options={[
-                  { value: "linked_to_response", label: "綁定表單回覆（自動建立）" },
-                  { value: "independent", label: "獨立管理（手動建立）" },
-                ]}
-                hint="「綁定表單回覆」適合社團博覽會/寒假場協；「獨立管理」適合其他情境"
-              />
-            )}
-
-            <FormField
-              label="截止時間"
-              type="datetime-local"
-              value={draft.closes_at}
-              onChange={(e) =>
-                updateDraft({
-                  closes_at: (e.target as HTMLInputElement).value,
-                })
-              }
-              hint="留空表示無截止日期"
+            <FormFieldEditor
+              fields={draft.fields}
+              onChange={(fields) => updateDraft({ fields })}
             />
-          </>
+          </div>
         ) : (
-          <FormFieldEditor
-            fields={draft.fields}
-            onChange={(fields) => updateDraft({ fields })}
-          />
+          <div className="mx-auto max-w-3xl">
+            <FormSettingsPanel
+              value={draft}
+              onChange={(patch) => updateDraft(patch as Partial<FormDraft>)}
+              formTypeOptions={formTypeOptions}
+            />
+          </div>
         )}
       </FullPageFormModal>
 

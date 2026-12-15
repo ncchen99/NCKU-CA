@@ -1,197 +1,887 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   PlusIcon,
   TrashIcon,
   ChevronUpIcon,
   ChevronDownIcon,
-  Bars3Icon,
+  DocumentDuplicateIcon,
+  EllipsisVerticalIcon,
+  XMarkIcon,
+  PlusCircleIcon,
+  Bars3BottomLeftIcon,
   EyeSlashIcon,
+  UserCircleIcon,
+  CheckIcon,
 } from "@heroicons/react/24/outline";
-import { Button } from "@/components/ui/button";
 import { AppSelect } from "@/components/ui/app-select";
 import type { FormField as FormFieldType, DependsOn } from "@/types";
+import {
+  changeFieldType,
+  createField,
+  duplicateField,
+  hasChoiceOptions,
+  insertFieldAfter,
+  moveField,
+  removeField,
+  replaceField,
+  sortFields,
+} from "@/lib/form-builder";
 
 /* ─── Constants ─── */
 
 const FIELD_TYPES: { value: FormFieldType["type"]; label: string }[] = [
-  { value: "text", label: "單行文字" },
-  { value: "textarea", label: "多行文字" },
+  { value: "text", label: "簡答" },
+  { value: "textarea", label: "段落" },
+  { value: "radio", label: "單選題" },
+  { value: "checkbox", label: "核取方塊（多選）" },
+  { value: "select", label: "下拉式選單" },
   { value: "number", label: "數字" },
   { value: "email", label: "電子信箱" },
   { value: "phone", label: "電話號碼" },
-  { value: "select", label: "下拉選單" },
-  { value: "radio", label: "單選題" },
-  { value: "checkbox", label: "多選題" },
   { value: "date", label: "日期" },
   { value: "file", label: "檔案上傳" },
   { value: "club_picker", label: "社團選擇" },
   { value: "section_header", label: "區段標題" },
 ];
 
+/** 問題類型選單裡不列出區段標題，區段改由「新增區段」按鈕建立。 */
+const QUESTION_TYPES = FIELD_TYPES.filter((t) => t.value !== "section_header");
+
+const ANSWER_PREVIEW: Partial<Record<FormFieldType["type"], string>> = {
+  text: "簡答文字",
+  textarea: "詳答文字",
+  number: "數字",
+  email: "name@example.com",
+  phone: "09xx-xxx-xxx",
+  date: "年 / 月 / 日",
+  file: "上傳檔案",
+  club_picker: "從社團名單中選擇",
+};
+
 const PREFILL_OPTIONS: { value: string; label: string }[] = [
-  { value: "", label: "不預填" },
   { value: "display_name", label: "使用者姓名" },
   { value: "email", label: "使用者 Email" },
   { value: "club_name", label: "社團名稱" },
   { value: "club_category", label: "社團類別" },
 ];
 
-const OPERATOR_OPTIONS: {
-  value: DependsOn["operator"];
-  label: string;
-}[] = [
-    { value: "equals", label: "等於" },
-    { value: "not_equals", label: "不等於" },
-    { value: "contains", label: "包含" },
-    { value: "is_empty", label: "為空" },
-    { value: "is_not_empty", label: "不為空" },
-  ];
-
-const HAS_OPTIONS_TYPES: FormFieldType["type"][] = [
-  "select",
-  "radio",
-  "checkbox",
+const OPERATOR_OPTIONS: { value: DependsOn["operator"]; label: string }[] = [
+  { value: "equals", label: "等於" },
+  { value: "not_equals", label: "不等於" },
+  { value: "contains", label: "包含" },
+  { value: "is_empty", label: "沒有填寫" },
+  { value: "is_not_empty", label: "有填寫" },
 ];
 
-/* ─── Types ─── */
+type ExtraSection = "placeholder" | "prefill" | "validation" | "logic" | "id";
 
-interface FormFieldEditorProps {
-  fields: FormFieldType[];
-  onChange: (fields: FormFieldType[]) => void;
-  allFieldIds?: string[];
-}
-
-/* ─── Helpers ─── */
-
-function generateFieldId(
-  existingIds: string[],
-  type: FormFieldType["type"],
-): string {
-  const base = `field_${type}`;
-  let num = 1;
-  while (existingIds.includes(`${base}_${num}`)) num++;
-  return `${base}_${num}`;
-}
-
-function createEmptyField(
-  existingIds: string[],
-  type: FormFieldType["type"] = "text",
-  order: number,
-): FormFieldType {
-  return {
-    id: generateFieldId(existingIds, type),
-    type,
-    label: "",
-    required: false,
-    order,
-  };
-}
+const EXTRA_LABELS: Record<ExtraSection, { label: string; hint: string }> = {
+  placeholder: { label: "輸入提示", hint: "在作答框裡顯示的灰色提示字" },
+  prefill: { label: "自動帶入使用者資料", hint: "例如自動填入姓名、信箱" },
+  validation: { label: "回答驗證", hint: "限制字數或數值範圍" },
+  logic: { label: "條件顯示", hint: "依其他題目的答案顯示或隱藏" },
+  id: { label: "欄位 ID", hint: "匯出資料與條件顯示使用的代號" },
+};
 
 /* ─── Shared CSS ─── */
 
 const inputBase =
   "block w-full rounded-lg border border-border bg-white px-3 py-2 text-sm text-neutral-950 outline-none transition-colors placeholder:text-neutral-400 focus:border-primary focus:ring-1 focus:ring-primary/30 disabled:bg-neutral-50 disabled:text-neutral-500";
 
-/* ─── Inline Select (lightweight) ─── */
+const underlineInput =
+  "block w-full border-0 border-b border-transparent bg-transparent px-0 py-1.5 text-sm text-neutral-900 outline-none transition-colors placeholder:text-neutral-400 hover:border-neutral-200 focus:border-primary";
 
-function InlineSelect({
-  value,
+const iconButton =
+  "rounded-full p-2 text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 disabled:pointer-events-none disabled:opacity-30";
+
+/* ─── Helpers ─── */
+
+function availableExtras(
+  field: FormFieldType,
+  hasOtherFields: boolean,
+): ExtraSection[] {
+  if (field.type === "section_header") return ["id"];
+  const list: ExtraSection[] = ["placeholder", "prefill"];
+  if (field.type !== "file" && field.type !== "club_picker") list.push("validation");
+  if (hasOtherFields || field.depends_on) list.push("logic");
+  list.push("id");
+  return list;
+}
+
+function extrasInUse(field: FormFieldType): ExtraSection[] {
+  const used: ExtraSection[] = [];
+  if (field.placeholder) used.push("placeholder");
+  if (field.default_from_user || field.read_only_if_prefilled) used.push("prefill");
+  const v = field.validation;
+  if (v && (v.min !== undefined || v.max !== undefined || v.custom_message || v.pattern)) {
+    used.push("validation");
+  }
+  if (field.depends_on) used.push("logic");
+  return used;
+}
+
+function questionTitle(field: FormFieldType): string {
+  if (field.label.trim()) return field.label;
+  return field.type === "section_header" ? "未命名區段" : "未命名問題";
+}
+
+/* ─── Small pieces ─── */
+
+function Switch({
+  checked,
   onChange,
-  options,
-  className = "",
+  label,
 }: {
-  value: string;
-  onChange: (value: string) => void;
-  options: { value: string; label: string }[];
-  className?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
 }) {
   return (
-    <AppSelect
-      value={value}
-      onChange={onChange}
-      options={options}
-      className={className}
-    />
+    <label className="inline-flex cursor-pointer select-none items-center gap-2 text-[13px] text-neutral-700">
+      {label}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${checked ? "bg-primary" : "bg-neutral-300"}`}
+      >
+        <span
+          className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${checked ? "translate-x-[18px]" : "translate-x-0.5"}`}
+        />
+      </button>
+    </label>
   );
 }
 
-/* ─── Single Field Card ─── */
+function ExtraBlock({
+  title,
+  onRemove,
+  children,
+}: {
+  title: string;
+  onRemove: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="rounded-lg bg-neutral-50 px-3 py-3">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-xs font-medium text-neutral-600">{title}</span>
+        <button
+          type="button"
+          onClick={onRemove}
+          title={`移除${title}`}
+          className="rounded p-0.5 text-neutral-400 transition-colors hover:bg-neutral-200 hover:text-neutral-600"
+        >
+          <XMarkIcon className="h-4 w-4" />
+        </button>
+      </div>
+      {children}
+    </div>
+  );
+}
 
-function FieldCard({
+function MoreMenu({
+  extras,
+  shown,
+  onToggle,
+}: {
+  extras: ExtraSection[];
+  shown: Set<ExtraSection>;
+  onToggle: (section: ExtraSection) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className={iconButton}
+        title="更多設定"
+        aria-haspopup="menu"
+        aria-expanded={open}
+      >
+        <EllipsisVerticalIcon className="h-5 w-5" />
+      </button>
+      {open && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
+          <div
+            role="menu"
+            className="absolute bottom-full right-0 z-20 mb-1 w-64 rounded-xl border border-border bg-white py-1.5 shadow-lg"
+          >
+            <p className="px-3 pb-1 pt-0.5 text-[11px] font-medium text-neutral-400">
+              顯示更多設定
+            </p>
+            {extras.map((key) => {
+              const active = shown.has(key);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={active}
+                  onClick={() => {
+                    onToggle(key);
+                    setOpen(false);
+                  }}
+                  className="flex w-full items-start gap-2 px-3 py-2 text-left transition-colors hover:bg-neutral-50"
+                >
+                  <CheckIcon
+                    className={`mt-0.5 h-4 w-4 shrink-0 ${active ? "text-primary" : "text-transparent"}`}
+                  />
+                  <span>
+                    <span className="block text-[13px] text-neutral-900">
+                      {EXTRA_LABELS[key].label}
+                    </span>
+                    <span className="block text-[11px] text-neutral-400">
+                      {EXTRA_LABELS[key].hint}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ─── Collapsed card ─── */
+
+function CollapsedCard({
+  field,
+  number,
+  onActivate,
+}: {
+  field: FormFieldType;
+  number: number | null;
+  onActivate: () => void;
+}) {
+  const isSection = field.type === "section_header";
+  const typeLabel =
+    FIELD_TYPES.find((t) => t.value === field.type)?.label ?? field.type;
+  const options = field.options ?? [];
+
+  return (
+    <button
+      type="button"
+      onClick={onActivate}
+      className={`group block w-full rounded-xl border border-border bg-white px-5 py-4 text-left shadow-[0_1px_3px_rgba(10,10,10,0.04)] transition-colors hover:border-neutral-300 ${isSection ? "border-l-4 border-l-neutral-400" : ""}`}
+    >
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p
+            className={`text-[14px] ${isSection ? "font-semibold text-neutral-950" : "text-neutral-900"} ${field.label.trim() ? "" : "text-neutral-400"}`}
+          >
+            {number !== null && (
+              <span className="mr-1.5 text-neutral-400">{number}.</span>
+            )}
+            {questionTitle(field)}
+            {field.required && <span className="ml-1 text-red-500">*</span>}
+          </p>
+          {!isSection && (
+            <div className="mt-2 text-[12px] text-neutral-400">
+              {hasChoiceOptions(field.type) ? (
+                <ul className="space-y-1">
+                  {options.slice(0, 3).map((opt, i) => (
+                    <li key={i} className="flex items-center gap-2">
+                      <span
+                        className={`inline-block h-3 w-3 shrink-0 border border-neutral-300 ${field.type === "checkbox" ? "rounded-sm" : "rounded-full"}`}
+                      />
+                      <span className="truncate text-neutral-500">{opt}</span>
+                    </li>
+                  ))}
+                  {options.length > 3 && <li>⋯ 另外 {options.length - 3} 個選項</li>}
+                </ul>
+              ) : (
+                <span className="inline-block min-w-[40%] border-b border-dotted border-neutral-300 pb-1">
+                  {ANSWER_PREVIEW[field.type] ?? ""}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {field.depends_on && (
+            <EyeSlashIcon className="h-4 w-4 text-amber-500" title="有條件顯示" />
+          )}
+          {field.default_from_user && (
+            <UserCircleIcon className="h-4 w-4 text-sky-500" title="自動帶入使用者資料" />
+          )}
+          <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-500">
+            {typeLabel}
+          </span>
+        </div>
+      </div>
+    </button>
+  );
+}
+
+/* ─── Active (expanded) card ─── */
+
+function ActiveCard({
   field,
   index,
   total,
-  allFieldIds,
+  otherFields,
+  shown,
+  onToggleExtra,
   onUpdate,
   onDelete,
-  onMoveUp,
-  onMoveDown,
+  onDuplicate,
+  onMove,
 }: {
   field: FormFieldType;
   index: number;
   total: number;
-  allFieldIds: string[];
+  otherFields: { field: FormFieldType; number: number }[];
+  shown: Set<ExtraSection>;
+  onToggleExtra: (section: ExtraSection) => void;
   onUpdate: (field: FormFieldType) => void;
   onDelete: () => void;
-  onMoveUp: () => void;
-  onMoveDown: () => void;
+  onDuplicate: () => void;
+  onMove: (direction: -1 | 1) => void;
 }) {
-  const [expanded, setExpanded] = useState(true);
-  const hasOptions = HAS_OPTIONS_TYPES.includes(field.type);
   const isSection = field.type === "section_header";
+  const hasOptions = hasChoiceOptions(field.type);
+  const labelRef = useRef<HTMLInputElement>(null);
+  const extras = availableExtras(field, otherFields.length > 0);
 
-  // Other field ids excluding current, for depends_on
-  const otherFieldIds = allFieldIds.filter((id) => id !== field.id);
+  useEffect(() => {
+    // 新增的題目直接把游標放在題目上
+    if (!field.label) labelRef.current?.focus();
+    // 只在卡片展開時執行一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function patch(updates: Partial<FormFieldType>) {
     onUpdate({ ...field, ...updates } as FormFieldType);
   }
 
-  function handleTypeChange(newType: FormFieldType["type"]) {
-    const updates: Partial<FormFieldType> = { type: newType };
-    if (!HAS_OPTIONS_TYPES.includes(newType)) {
-      updates.options = undefined;
-    } else if (!field.options?.length) {
-      updates.options = ["選項 1", "選項 2"];
-    }
-    if (newType === "section_header") {
-      updates.required = false;
-      updates.placeholder = undefined;
-      updates.validation = undefined;
-      updates.default_from_user = undefined;
-    }
-    patch(updates);
-  }
-
-  /* ── Options array editor ── */
-  function handleAddOption() {
-    const opts = [...(field.options ?? []), `選項 ${(field.options?.length ?? 0) + 1}`];
-    patch({ options: opts });
-  }
-
-  function handleChangeOption(idx: number, value: string) {
+  /* ── Options ── */
+  function setOption(idx: number, value: string) {
     const opts = [...(field.options ?? [])];
     opts[idx] = value;
     patch({ options: opts });
   }
-
-  function handleRemoveOption(idx: number) {
-    const opts = [...(field.options ?? [])].filter((_, i) => i !== idx);
+  function addOption() {
+    const opts = [...(field.options ?? [])];
+    opts.push(`選項 ${opts.length + 1}`);
     patch({ options: opts });
   }
+  function removeOption(idx: number) {
+    patch({ options: (field.options ?? []).filter((_, i) => i !== idx) });
+  }
 
-  /* ── DependsOn ── */
-  const hasDep = !!field.depends_on;
+  /* ── Conditional logic ── */
+  function updateDep(dp: Partial<DependsOn>) {
+    patch({ depends_on: { ...field.depends_on!, ...dp } });
+  }
+  const depTarget = field.depends_on
+    ? otherFields.find((o) => o.field.id === field.depends_on!.field_id)?.field
+    : undefined;
+  const depNeedsValue =
+    field.depends_on &&
+    field.depends_on.operator !== "is_empty" &&
+    field.depends_on.operator !== "is_not_empty";
+  const depFieldOptions = otherFields.map(({ field: f, number }) => ({
+    value: f.id,
+    label: `${number}. ${questionTitle(f)}`,
+  }));
+  if (field.depends_on && !depTarget && field.depends_on.field_id) {
+    depFieldOptions.push({
+      value: field.depends_on.field_id,
+      label: `${field.depends_on.field_id}（找不到此欄位）`,
+    });
+  }
 
-  function toggleDependsOn() {
-    if (hasDep) {
-      patch({ depends_on: undefined });
-    } else {
-      patch({
+  return (
+    <div
+      className="relative rounded-xl border border-border bg-white shadow-[0_2px_10px_rgba(10,10,10,0.08)]"
+    >
+      <div className="absolute inset-y-0 left-0 w-1 rounded-l-xl bg-primary" />
+      <div className="px-5 pb-2 pt-4 sm:pl-6">
+        {/* Question + type */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+          <input
+            ref={labelRef}
+            type="text"
+            value={field.label}
+            onChange={(e) => patch({ label: e.target.value })}
+            placeholder={isSection ? "區段標題" : "問題"}
+            className={`block w-full flex-1 rounded-t-md border-0 border-b-2 border-neutral-200 bg-neutral-50 px-3 py-3 text-neutral-950 outline-none transition-colors placeholder:text-neutral-400 focus:border-primary ${isSection ? "text-[16px] font-semibold" : "text-[15px]"}`}
+          />
+          {!isSection && (
+            <AppSelect
+              value={field.type}
+              onChange={(v) =>
+                onUpdate(changeFieldType(field, v as FormFieldType["type"]))
+              }
+              options={QUESTION_TYPES}
+              className="sm:w-52"
+            />
+          )}
+        </div>
+
+        {/* Answer area */}
+        {!isSection && (
+          <div className="mt-4">
+            {hasOptions ? (
+              <div className="flex flex-col gap-1">
+                {(field.options ?? []).map((opt, idx) => (
+                  <div key={idx} className="group/opt flex items-center gap-3">
+                    {field.type === "select" ? (
+                      <span className="w-4 shrink-0 text-right text-[13px] text-neutral-400">
+                        {idx + 1}.
+                      </span>
+                    ) : (
+                      <span
+                        className={`inline-block h-4 w-4 shrink-0 border-2 border-neutral-300 ${field.type === "checkbox" ? "rounded-sm" : "rounded-full"}`}
+                      />
+                    )}
+                    <input
+                      type="text"
+                      value={opt}
+                      onChange={(e) => setOption(idx, e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          addOption();
+                        }
+                      }}
+                      placeholder={`選項 ${idx + 1}`}
+                      className={underlineInput}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeOption(idx)}
+                      title="移除選項"
+                      className="rounded-full p-1 text-neutral-400 opacity-60 transition hover:bg-neutral-100 hover:text-neutral-700 group-hover/opt:opacity-100"
+                    >
+                      <XMarkIcon className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={addOption}
+                  className="mt-1 flex items-center gap-3 self-start py-1.5 text-[13px] text-neutral-500 transition-colors hover:text-primary"
+                >
+                  <PlusIcon className="h-4 w-4" />
+                  新增選項
+                </button>
+              </div>
+            ) : (
+              <p className="w-full border-b border-dotted border-neutral-300 pb-1.5 text-[13px] text-neutral-400 sm:w-1/2">
+                {field.placeholder || ANSWER_PREVIEW[field.type]}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Extra sections (only those turned on) */}
+        {shown.size > 0 && (
+          <div className="mt-4 flex flex-col gap-2">
+            {shown.has("placeholder") && (
+              <ExtraBlock
+                title={EXTRA_LABELS.placeholder.label}
+                onRemove={() => onToggleExtra("placeholder")}
+              >
+                <input
+                  type="text"
+                  className={inputBase}
+                  value={field.placeholder ?? ""}
+                  onChange={(e) =>
+                    patch({ placeholder: e.target.value || undefined })
+                  }
+                  placeholder="例如：請輸入學號"
+                />
+              </ExtraBlock>
+            )}
+
+            {shown.has("prefill") && (
+              <ExtraBlock
+                title={EXTRA_LABELS.prefill.label}
+                onRemove={() => onToggleExtra("prefill")}
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                  <AppSelect
+                    value={field.default_from_user ?? ""}
+                    onChange={(v) => patch({ default_from_user: v || undefined })}
+                    options={PREFILL_OPTIONS}
+                    placeholder="選擇要帶入的資料"
+                    className="sm:w-56"
+                  />
+                  <label className="flex items-center gap-2 text-[13px] text-neutral-700">
+                    <input
+                      type="checkbox"
+                      checked={field.read_only_if_prefilled ?? false}
+                      onChange={(e) =>
+                        patch({
+                          read_only_if_prefilled: e.target.checked || undefined,
+                        })
+                      }
+                      className="h-4 w-4 rounded border-border accent-primary"
+                    />
+                    帶入後不能修改
+                  </label>
+                </div>
+              </ExtraBlock>
+            )}
+
+            {shown.has("validation") && (
+              <ExtraBlock
+                title={EXTRA_LABELS.validation.label}
+                onRemove={() => onToggleExtra("validation")}
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {(field.type === "number" ||
+                    field.type === "text" ||
+                    field.type === "textarea") && (
+                    <>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-neutral-500">
+                          {field.type === "number" ? "最小值" : "最少字數"}
+                        </label>
+                        <input
+                          type="number"
+                          className={inputBase}
+                          value={field.validation?.min ?? ""}
+                          onChange={(e) =>
+                            patch({
+                              validation: {
+                                ...field.validation,
+                                min: e.target.value ? Number(e.target.value) : undefined,
+                              },
+                            })
+                          }
+                          placeholder="不限"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] text-neutral-500">
+                          {field.type === "number" ? "最大值" : "最多字數"}
+                        </label>
+                        <input
+                          type="number"
+                          className={inputBase}
+                          value={field.validation?.max ?? ""}
+                          onChange={(e) =>
+                            patch({
+                              validation: {
+                                ...field.validation,
+                                max: e.target.value ? Number(e.target.value) : undefined,
+                              },
+                            })
+                          }
+                          placeholder="不限"
+                        />
+                      </div>
+                    </>
+                  )}
+                  <div className="sm:col-span-1">
+                    <label className="mb-1 block text-[11px] text-neutral-500">
+                      錯誤時顯示的訊息
+                    </label>
+                    <input
+                      type="text"
+                      className={inputBase}
+                      value={field.validation?.custom_message ?? ""}
+                      onChange={(e) =>
+                        patch({
+                          validation: {
+                            ...field.validation,
+                            custom_message: e.target.value || undefined,
+                          },
+                        })
+                      }
+                      placeholder="選填"
+                    />
+                  </div>
+                </div>
+              </ExtraBlock>
+            )}
+
+            {shown.has("logic") && field.depends_on && (
+              <ExtraBlock
+                title={EXTRA_LABELS.logic.label}
+                onRemove={() => onToggleExtra("logic")}
+              >
+                <div className="flex flex-wrap items-center gap-2 text-[13px] text-neutral-700">
+                  <span>當</span>
+                  <AppSelect
+                    value={field.depends_on.field_id}
+                    onChange={(v) => updateDep({ field_id: v, value: "" })}
+                    options={depFieldOptions}
+                    placeholder="選擇題目"
+                    className="min-w-[180px] flex-1"
+                  />
+                  <AppSelect
+                    value={field.depends_on.operator}
+                    onChange={(v) =>
+                      updateDep({ operator: v as DependsOn["operator"] })
+                    }
+                    options={OPERATOR_OPTIONS}
+                    className="w-28"
+                  />
+                  {depNeedsValue &&
+                    (depTarget?.options?.length ? (
+                      <AppSelect
+                        value={String(field.depends_on.value ?? "")}
+                        onChange={(v) => updateDep({ value: v })}
+                        options={[
+                          ...depTarget.options.map((o) => ({ value: o, label: o })),
+                          ...(field.depends_on.value &&
+                          !depTarget.options.includes(String(field.depends_on.value))
+                            ? [
+                                {
+                                  value: String(field.depends_on.value),
+                                  label: String(field.depends_on.value),
+                                },
+                              ]
+                            : []),
+                        ]}
+                        placeholder="選擇答案"
+                        className="min-w-[140px] flex-1"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        className={`${inputBase} min-w-[140px] flex-1`}
+                        value={String(field.depends_on.value ?? "")}
+                        onChange={(e) => updateDep({ value: e.target.value })}
+                        placeholder="答案"
+                      />
+                    ))}
+                  <span>時</span>
+                  <AppSelect
+                    value={field.depends_on.action}
+                    onChange={(v) => updateDep({ action: v as DependsOn["action"] })}
+                    options={[
+                      { value: "show", label: "才顯示" },
+                      { value: "hide", label: "隱藏" },
+                    ]}
+                    className="w-28"
+                  />
+                  <span>這一題</span>
+                </div>
+              </ExtraBlock>
+            )}
+
+            {shown.has("id") && (
+              <ExtraBlock
+                title={EXTRA_LABELS.id.label}
+                onRemove={() => onToggleExtra("id")}
+              >
+                <input
+                  type="text"
+                  className={`${inputBase} font-mono text-xs`}
+                  value={field.id}
+                  onChange={(e) =>
+                    patch({ id: e.target.value.replace(/\s+/g, "_") })
+                  }
+                  placeholder="field_id"
+                />
+                <p className="mt-1 text-[11px] text-neutral-400">
+                  已有回覆的表單請勿修改，否則舊回覆會對不上這一題。
+                </p>
+              </ExtraBlock>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Footer */}
+      <div className="mt-2 flex items-center justify-between gap-2 border-t border-border px-3 py-1.5 sm:pl-4">
+        <div className="flex items-center">
+          <button
+            type="button"
+            onClick={() => onMove(-1)}
+            disabled={index === 0}
+            className={iconButton}
+            title="上移"
+          >
+            <ChevronUpIcon className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onMove(1)}
+            disabled={index === total - 1}
+            className={iconButton}
+            title="下移"
+          >
+            <ChevronDownIcon className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={onDuplicate}
+            className={iconButton}
+            title="複製"
+          >
+            <DocumentDuplicateIcon className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            className={`${iconButton} hover:!bg-red-50 hover:!text-red-500`}
+            title="刪除"
+          >
+            <TrashIcon className="h-5 w-5" />
+          </button>
+          {!isSection && (
+            <>
+              <span className="mx-2 h-6 w-px bg-border" />
+              <Switch
+                label="必填"
+                checked={field.required}
+                onChange={(required) => patch({ required })}
+              />
+            </>
+          )}
+          <span className="mx-1" />
+          <MoreMenu extras={extras} shown={shown} onToggle={onToggleExtra} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ─── Main Editor ─── */
+
+interface FormFieldEditorProps {
+  fields: FormFieldType[];
+  onChange: (fields: FormFieldType[]) => void;
+}
+
+/**
+ * Google 表單風格的題目編輯器：
+ * 一次只展開一題，其他題目收合成預覽；少用的設定收在每題的「⋮」選單。
+ */
+export function FormFieldEditor({ fields, onChange }: FormFieldEditorProps) {
+  const sortedFields = sortFields(fields);
+
+  // 欄位 id 可以被改名，所以另外配一個穩定的 key，避免改名時卡片重建、游標跳掉
+  const keyMap = useRef(new Map<string, string>());
+  const keyCounter = useRef(0);
+  const [keys, setKeys] = useState<Record<string, string>>({});
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  // 每題額外展開的設定區塊（依穩定 key 記錄）
+  const [extraShown, setExtraShown] = useState<Record<string, ExtraSection[]>>({});
+
+  useEffect(() => {
+    const map = keyMap.current;
+    let changed = false;
+    for (const f of fields) {
+      if (!map.has(f.id)) {
+        keyCounter.current += 1;
+        map.set(f.id, `q${keyCounter.current}`);
+        changed = true;
+      }
+    }
+    if (changed) setKeys(Object.fromEntries(map));
+  }, [fields]);
+
+  const keyOf = (id: string) => keys[id] ?? `pending-${id}`;
+
+  function registerKey(id: string): string {
+    const map = keyMap.current;
+    if (!map.has(id)) {
+      keyCounter.current += 1;
+      map.set(id, `q${keyCounter.current}`);
+    }
+    setKeys(Object.fromEntries(map));
+    return map.get(id)!;
+  }
+
+  function renameKey(oldId: string, newId: string) {
+    const map = keyMap.current;
+    const k = map.get(oldId);
+    if (!k || oldId === newId) return;
+    map.delete(oldId);
+    map.set(newId, k);
+    setKeys(Object.fromEntries(map));
+  }
+
+  function shownFor(field: FormFieldType): Set<ExtraSection> {
+    const set = new Set<ExtraSection>(extrasInUse(field));
+    for (const s of extraShown[keyOf(field.id)] ?? []) set.add(s);
+    return set;
+  }
+
+  // 題號：區段標題不編號
+  const numbers = new Map<string, number>();
+  let n = 0;
+  for (const f of sortedFields) {
+    if (f.type !== "section_header") numbers.set(f.id, ++n);
+  }
+
+  const activeField = sortedFields.find((f) => keyOf(f.id) === activeKey) ?? null;
+
+  function handleUpdate(previousId: string, next: FormFieldType) {
+    if (previousId !== next.id) renameKey(previousId, next.id);
+    onChange(replaceField(fields, previousId, next));
+  }
+
+  function handleAdd(type: FormFieldType["type"]) {
+    const newField = createField(
+      fields.map((f) => f.id),
+      type,
+    );
+    const next = insertFieldAfter(fields, newField, activeField?.id ?? null);
+    setActiveKey(registerKey(newField.id));
+    onChange(next);
+  }
+
+  function handleDuplicate(id: string) {
+    const { fields: next, newId } = duplicateField(fields, id);
+    if (newId) setActiveKey(registerKey(newId));
+    onChange(next);
+  }
+
+  function handleDelete(id: string) {
+    const idx = sortedFields.findIndex((f) => f.id === id);
+    const neighbour = sortedFields[idx - 1] ?? sortedFields[idx + 1] ?? null;
+    setActiveKey(neighbour ? keyOf(neighbour.id) : null);
+    onChange(removeField(fields, id));
+  }
+
+  function toggleExtra(field: FormFieldType, section: ExtraSection) {
+    const k = keyOf(field.id);
+    const isShown = shownFor(field).has(section);
+    if (isShown) {
+      // 關掉區塊時一併清除該設定，避免留下看不到的規則
+      const cleared: Partial<FormFieldType> = {};
+      if (section === "placeholder") cleared.placeholder = undefined;
+      if (section === "prefill") {
+        cleared.default_from_user = undefined;
+        cleared.read_only_if_prefilled = undefined;
+      }
+      if (section === "validation") cleared.validation = undefined;
+      if (section === "logic") cleared.depends_on = undefined;
+      setExtraShown((prev) => ({
+        ...prev,
+        [k]: (prev[k] ?? []).filter((s) => s !== section),
+      }));
+      if (Object.keys(cleared).length > 0) {
+        handleUpdate(field.id, { ...field, ...cleared });
+      }
+      return;
+    }
+    setExtraShown((prev) => ({ ...prev, [k]: [...(prev[k] ?? []), section] }));
+    if (section === "logic" && !field.depends_on) {
+      const firstOther = sortedFields.find(
+        (f) => f.id !== field.id && f.type !== "section_header",
+      );
+      handleUpdate(field.id, {
+        ...field,
         depends_on: {
-          field_id: otherFieldIds[0] ?? "",
+          field_id: firstOther?.id ?? "",
           operator: "equals",
           value: "",
           action: "show",
@@ -200,482 +890,91 @@ function FieldCard({
     }
   }
 
-  function updateDep(dp: Partial<DependsOn>) {
-    patch({ depends_on: { ...field.depends_on!, ...dp } });
-  }
+  const otherFieldsFor = (id: string) =>
+    sortedFields
+      .filter((f) => f.id !== id && f.type !== "section_header")
+      .map((f) => ({ field: f, number: numbers.get(f.id) ?? 0 }));
 
-  const typeLabel =
-    FIELD_TYPES.find((t) => t.value === field.type)?.label ?? field.type;
-
-  return (
-    <div className="group rounded-xl border border-border bg-white shadow-[0_1px_3px_rgba(10,10,10,0.04)] transition-shadow hover:shadow-[0_2px_8px_rgba(10,10,10,0.06)]">
-      {/* Header */}
-      <div
-        className="flex cursor-pointer items-center gap-3 px-4 py-3"
-        onClick={() => setExpanded(!expanded)}
+  const toolbar = (
+    <div className="flex flex-col gap-1 rounded-xl border border-border bg-white p-1 shadow-[0_1px_3px_rgba(10,10,10,0.06)]">
+      <button
+        type="button"
+        onClick={() => handleAdd(activeField && activeField.type !== "section_header" ? activeField.type : "text")}
+        className={iconButton}
+        title="新增問題"
       >
-        <Bars3Icon className="h-4 w-4 shrink-0 text-neutral-400" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="truncate text-[13px] font-medium text-neutral-950">
-              {field.label || (isSection ? "（區段標題）" : "（未命名欄位）")}
-            </span>
-            <span className="rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-500">
-              {typeLabel}
-            </span>
-            {field.required && (
-              <span className="rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-medium text-red-500">
-                必填
-              </span>
-            )}
-            {field.depends_on && (
-              <EyeSlashIcon className="h-3.5 w-3.5 text-amber-500" title="條件顯示" />
-            )}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onMoveUp();
-            }}
-            disabled={index === 0}
-            className="rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-600 disabled:opacity-30"
-            title="上移"
-          >
-            <ChevronUpIcon className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onMoveDown();
-            }}
-            disabled={index === total - 1}
-            className="rounded p-1 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-600 disabled:opacity-30"
-            title="下移"
-          >
-            <ChevronDownIcon className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDelete();
-            }}
-            className="rounded p-1 text-neutral-400 transition-colors hover:bg-red-50 hover:text-red-500"
-            title="刪除"
-          >
-            <TrashIcon className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Body */}
-      {expanded && (
-        <div className="border-t border-border px-4 py-4">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {/* Label */}
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-neutral-600">
-                標籤名稱 <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                className={inputBase}
-                value={field.label}
-                onChange={(e) => patch({ label: e.target.value })}
-                placeholder={isSection ? "區段標題文字" : "欄位顯示名稱"}
-              />
-            </div>
-
-            {/* Type */}
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-neutral-600">
-                欄位類型
-              </label>
-              <InlineSelect
-                value={field.type}
-                onChange={(v) => handleTypeChange(v as FormFieldType["type"])}
-                options={FIELD_TYPES}
-              />
-            </div>
-
-            {/* Field ID */}
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-neutral-600">
-                欄位 ID
-              </label>
-              <input
-                type="text"
-                className={`${inputBase} font-mono text-xs`}
-                value={field.id}
-                onChange={(e) => patch({ id: e.target.value.replace(/\s+/g, "_") })}
-                placeholder="field_id"
-              />
-            </div>
-
-            {/* Required + ReadOnly */}
-            {!isSection && (
-              <div className="flex items-end gap-6">
-                <label className="flex items-center gap-2 text-sm text-neutral-700">
-                  <input
-                    type="checkbox"
-                    checked={field.required}
-                    onChange={(e) => patch({ required: e.target.checked })}
-                    className="h-4 w-4 rounded border-border text-primary accent-primary"
-                  />
-                  必填
-                </label>
-                <label className="flex items-center gap-2 text-sm text-neutral-700">
-                  <input
-                    type="checkbox"
-                    checked={field.read_only_if_prefilled ?? false}
-                    onChange={(e) =>
-                      patch({ read_only_if_prefilled: e.target.checked })
-                    }
-                    className="h-4 w-4 rounded border-border text-primary accent-primary"
-                  />
-                  預填後鎖定
-                </label>
-              </div>
-            )}
-          </div>
-
-          {/* Placeholder */}
-          {!isSection && (
-            <div className="mt-4">
-              <label className="mb-1.5 block text-xs font-medium text-neutral-600">
-                輸入提示（Placeholder）
-              </label>
-              <input
-                type="text"
-                className={inputBase}
-                value={field.placeholder ?? ""}
-                onChange={(e) => patch({ placeholder: e.target.value || undefined })}
-                placeholder="如：請輸入..."
-              />
-            </div>
-          )}
-
-          {/* Pre-fill */}
-          {!isSection && (
-            <div className="mt-4">
-              <label className="mb-1.5 block text-xs font-medium text-neutral-600">
-                自動預填
-              </label>
-              <InlineSelect
-                value={field.default_from_user ?? ""}
-                onChange={(v) =>
-                  patch({ default_from_user: v || undefined })
-                }
-                options={PREFILL_OPTIONS}
-              />
-              <p className="mt-1 text-[11px] text-neutral-400">
-                從使用者資料自動帶入欄位預設值
-              </p>
-            </div>
-          )}
-
-          {/* Options editor for select/radio/checkbox */}
-          {hasOptions && (
-            <div className="mt-4">
-              <label className="mb-1.5 block text-xs font-medium text-neutral-600">
-                選項列表
-              </label>
-              <div className="flex flex-col gap-2">
-                {(field.options ?? []).map((opt, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-[10px] font-medium text-neutral-500">
-                      {idx + 1}
-                    </span>
-                    <input
-                      type="text"
-                      className={`${inputBase} flex-1`}
-                      value={opt}
-                      onChange={(e) => handleChangeOption(idx, e.target.value)}
-                      placeholder={`選項 ${idx + 1}`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveOption(idx)}
-                      className="rounded p-1 text-neutral-400 transition-colors hover:bg-red-50 hover:text-red-500"
-                    >
-                      <TrashIcon className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  onClick={handleAddOption}
-                  className="mt-1 inline-flex items-center gap-1 self-start rounded-lg px-3 py-1.5 text-[12px] font-medium text-primary transition-colors hover:bg-primary/5"
-                >
-                  <PlusIcon className="h-3.5 w-3.5" />
-                  新增選項
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Validation */}
-          {!isSection && field.type !== "file" && field.type !== "club_picker" && (
-            <div className="mt-4">
-              <label className="mb-1.5 block text-xs font-medium text-neutral-600">
-                驗證規則
-              </label>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                {(field.type === "number" || field.type === "text" || field.type === "textarea") && (
-                  <>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-neutral-400">最小值 / 最短</label>
-                      <input
-                        type="number"
-                        className={inputBase}
-                        value={field.validation?.min ?? ""}
-                        onChange={(e) =>
-                          patch({
-                            validation: {
-                              ...field.validation,
-                              min: e.target.value ? Number(e.target.value) : undefined,
-                            },
-                          })
-                        }
-                        placeholder="—"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11px] text-neutral-400">最大值 / 最長</label>
-                      <input
-                        type="number"
-                        className={inputBase}
-                        value={field.validation?.max ?? ""}
-                        onChange={(e) =>
-                          patch({
-                            validation: {
-                              ...field.validation,
-                              max: e.target.value ? Number(e.target.value) : undefined,
-                            },
-                          })
-                        }
-                        placeholder="—"
-                      />
-                    </div>
-                  </>
-                )}
-                <div>
-                  <label className="mb-1 block text-[11px] text-neutral-400">自訂錯誤訊息</label>
-                  <input
-                    type="text"
-                    className={inputBase}
-                    value={field.validation?.custom_message ?? ""}
-                    onChange={(e) =>
-                      patch({
-                        validation: {
-                          ...field.validation,
-                          custom_message: e.target.value || undefined,
-                        },
-                      })
-                    }
-                    placeholder="驗證失敗時顯示的訊息"
-                  />
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Conditional logic (depends_on) */}
-          {!isSection && otherFieldIds.length > 0 && (
-            <div className="mt-4 rounded-lg border border-dashed border-border bg-neutral-50/50 p-3">
-              <label className="flex items-center gap-2 text-xs font-medium text-neutral-600">
-                <input
-                  type="checkbox"
-                  checked={hasDep}
-                  onChange={toggleDependsOn}
-                  className="h-4 w-4 rounded border-border text-primary accent-primary"
-                />
-                條件顯示（depends_on）
-              </label>
-              {hasDep && field.depends_on && (
-                <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4">
-                  <div>
-                    <label className="mb-1 block text-[11px] text-neutral-400">依賴欄位</label>
-                    <InlineSelect
-                      value={field.depends_on.field_id}
-                      onChange={(v) => updateDep({ field_id: v })}
-                      options={otherFieldIds.map((id) => ({
-                        value: id,
-                        label: id,
-                      }))}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-neutral-400">運算子</label>
-                    <InlineSelect
-                      value={field.depends_on.operator}
-                      onChange={(v) =>
-                        updateDep({ operator: v as DependsOn["operator"] })
-                      }
-                      options={OPERATOR_OPTIONS}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-neutral-400">比對值</label>
-                    <input
-                      type="text"
-                      className={inputBase}
-                      value={String(field.depends_on.value ?? "")}
-                      onChange={(e) => updateDep({ value: e.target.value })}
-                      placeholder="比對值"
-                      disabled={
-                        field.depends_on.operator === "is_empty" ||
-                        field.depends_on.operator === "is_not_empty"
-                      }
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11px] text-neutral-400">動作</label>
-                    <InlineSelect
-                      value={field.depends_on.action}
-                      onChange={(v) =>
-                        updateDep({ action: v as DependsOn["action"] })
-                      }
-                      options={[
-                        { value: "show", label: "顯示" },
-                        { value: "hide", label: "隱藏" },
-                      ]}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+        <PlusCircleIcon className="h-5 w-5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => handleAdd("section_header")}
+        className={iconButton}
+        title="新增區段標題"
+      >
+        <Bars3BottomLeftIcon className="h-5 w-5" />
+      </button>
     </div>
   );
-}
-
-/* ─── Main Editor ─── */
-
-export function FormFieldEditor({
-  fields,
-  onChange,
-}: FormFieldEditorProps) {
-  const sortedFields = [...fields].sort((a, b) => a.order - b.order);
-  const allFieldIds = sortedFields.map((f) => f.id);
-
-  function handleUpdate(index: number, updatedField: FormFieldType) {
-    const next = [...fields];
-    const realIndex = next.findIndex((f) => f.id === sortedFields[index].id);
-    if (realIndex !== -1) next[realIndex] = updatedField;
-    onChange(next);
-  }
-
-  function handleDelete(index: number) {
-    const target = sortedFields[index];
-    const next = fields.filter((f) => f.id !== target.id);
-    // Re-index the orders
-    const reIndexed = next
-      .sort((a, b) => a.order - b.order)
-      .map((f, i) => ({ ...f, order: i }));
-    onChange(reIndexed);
-  }
-
-  function handleMoveUp(index: number) {
-    if (index <= 0) return;
-    const next = [...sortedFields];
-    [next[index - 1], next[index]] = [next[index], next[index - 1]];
-    onChange(next.map((f, i) => ({ ...f, order: i })));
-  }
-
-  function handleMoveDown(index: number) {
-    if (index >= sortedFields.length - 1) return;
-    const next = [...sortedFields];
-    [next[index], next[index + 1]] = [next[index + 1], next[index]];
-    onChange(next.map((f, i) => ({ ...f, order: i })));
-  }
-
-  const [addMenuOpen, setAddMenuOpen] = useState(false);
-
-  function handleAddField(type: FormFieldType["type"]) {
-    const maxOrder = fields.length > 0 ? Math.max(...fields.map((f) => f.order)) + 1 : 0;
-    const newField = createEmptyField(allFieldIds, type, maxOrder);
-    onChange([...fields, newField]);
-    setAddMenuOpen(false);
-  }
 
   return (
-    <div className="space-y-3">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-neutral-950">
-          表單欄位
-          <span className="ml-2 text-[11px] font-normal text-neutral-400">
-            共 {fields.length} 個
-          </span>
-        </h3>
-      </div>
-
-      {/* Field list */}
-      {sortedFields.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border bg-neutral-50 px-4 py-8 text-center">
-          <p className="text-[13px] text-neutral-500">
-            尚無欄位，點擊下方按鈕新增。
-          </p>
-        </div>
-      ) : (
-        <div className="flex flex-col gap-3">
-          {sortedFields.map((field, idx) => (
-            <FieldCard
-              key={field.id}
-              field={field}
-              index={idx}
-              total={sortedFields.length}
-              allFieldIds={allFieldIds}
-              onUpdate={(f) => handleUpdate(idx, f)}
-              onDelete={() => handleDelete(idx)}
-              onMoveUp={() => handleMoveUp(idx)}
-              onMoveDown={() => handleMoveDown(idx)}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* Add button */}
-      <div className="relative">
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => setAddMenuOpen(!addMenuOpen)}
-          className="w-full justify-center gap-1.5 border-dashed"
-        >
-          <PlusIcon className="h-4 w-4" />
-          新增欄位
-        </Button>
-        {addMenuOpen && (
-          <>
-            <div
-              className="fixed inset-0 z-10"
-              onClick={() => setAddMenuOpen(false)}
-            />
-            <div className="absolute bottom-full left-0 right-0 z-20 mb-2 max-h-[280px] overflow-y-auto rounded-xl border border-border bg-white p-2 shadow-lg">
-              <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
-                {FIELD_TYPES.map((ft) => (
-                  <button
-                    key={ft.value}
-                    type="button"
-                    onClick={() => handleAddField(ft.value)}
-                    className="rounded-lg px-3 py-2 text-left text-[12px] font-medium text-neutral-700 transition-colors hover:bg-primary/5 hover:text-primary"
-                  >
-                    {ft.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </>
+    <div className="flex items-start gap-3">
+      <div className="min-w-0 flex-1 space-y-3">
+        {sortedFields.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-border bg-neutral-50 px-4 py-10 text-center">
+            <p className="text-[13px] text-neutral-500">還沒有任何問題。</p>
+          </div>
+        ) : (
+          sortedFields.map((field, idx) => {
+            const k = keyOf(field.id);
+            return k === activeKey ? (
+              <ActiveCard
+                key={k}
+                field={field}
+                index={idx}
+                total={sortedFields.length}
+                otherFields={otherFieldsFor(field.id)}
+                shown={shownFor(field)}
+                onToggleExtra={(s) => toggleExtra(field, s)}
+                onUpdate={(next) => handleUpdate(field.id, next)}
+                onDelete={() => handleDelete(field.id)}
+                onDuplicate={() => handleDuplicate(field.id)}
+                onMove={(dir) => onChange(moveField(fields, field.id, dir))}
+              />
+            ) : (
+              <CollapsedCard
+                key={k}
+                field={field}
+                number={numbers.get(field.id) ?? null}
+                onActivate={() => setActiveKey(k)}
+              />
+            );
+          })
         )}
+
+        <div className="flex flex-wrap gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => handleAdd(activeField && activeField.type !== "section_header" ? activeField.type : "text")}
+            className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-neutral-300 bg-white px-4 py-2 text-[13px] font-medium text-neutral-700 transition-colors hover:border-primary hover:text-primary"
+          >
+            <PlusIcon className="h-4 w-4" />
+            新增問題
+          </button>
+          <button
+            type="button"
+            onClick={() => handleAdd("section_header")}
+            className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-neutral-300 bg-white px-4 py-2 text-[13px] font-medium text-neutral-500 transition-colors hover:border-primary hover:text-primary"
+          >
+            <Bars3BottomLeftIcon className="h-4 w-4" />
+            新增區段標題
+          </button>
+        </div>
       </div>
+
+      {/* 浮動工具列：跟著畫面捲動，新題目插在目前選取的題目下方 */}
+      {sortedFields.length > 0 && (
+        <div className="sticky top-0 hidden shrink-0 md:block">{toolbar}</div>
+      )}
     </div>
   );
 }
