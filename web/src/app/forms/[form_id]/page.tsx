@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { PublicLayout } from "@/components/layout/public-layout";
 import { getPublicFormById, getPublicFormIds } from "@/lib/firestore/forms";
-import { anyTimestampToDate, formatDateTimeZhTW } from "@/lib/datetime";
+import { formDeadlineToDate, formatDateTimeZhTW } from "@/lib/datetime";
 import { buildPageMetadata, markdownToDescription } from "@/lib/seo";
 import { ArrowLongLeftIcon } from "@heroicons/react/20/solid";
 import { FormClient } from "./form-client";
@@ -77,7 +77,7 @@ export default async function FormPage({ params }: Props) {
     );
   }
 
-  const closesAt = anyTimestampToDate(form.closes_at);
+  const closesAt = formDeadlineToDate(form.closes_at);
   const isClosed = form.status === "closed" || (closesAt && closesAt < new Date());
   const closesAtStr = formatDateTimeZhTW(closesAt);
 

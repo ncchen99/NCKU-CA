@@ -2,7 +2,7 @@ import { getAdminDb } from "@/lib/firebase-admin";
 import { FieldPath, FieldValue } from "firebase-admin/firestore";
 import { unstable_cache } from "next/cache";
 import { findClubNameField, NO_CLUB_ID } from "@/lib/club-name";
-import { anyTimestampToDate } from "@/lib/datetime";
+import { formDeadlineToDate } from "@/lib/datetime";
 import {
   getSubmittedClubIds,
   getVisibleFormFields,
@@ -246,8 +246,11 @@ export async function updateForm(
 ): Promise<void> {
   try {
     const db = getAdminDb();
-    const { id: _id, ...updateData } = data;
-    await db.collection(COLLECTION).doc(formId).update(updateData);
+    const { id: _id, ...updateData } = data as Partial<Form> & { closes_at?: unknown };
+    // 後台關掉截止時間時會送 null，代表移除這個欄位（與 AI 代理人的做法一致）
+    const payload: Record<string, unknown> = { ...updateData };
+    if (payload.closes_at === null) payload.closes_at = FieldValue.delete();
+    await db.collection(COLLECTION).doc(formId).update(payload);
   } catch (error) {
     throw new Error(
       `Failed to update form "${formId}": ${error instanceof Error ? error.message : error}`
@@ -372,7 +375,7 @@ export async function updateFormResponse(
       }
 
       const form = formSnapshot.data() as Form;
-      const closesAt = anyTimestampToDate(form.closes_at);
+      const closesAt = formDeadlineToDate(form.closes_at);
       if (
         form.status !== "open" ||
         (closesAt !== null && closesAt < new Date())
@@ -492,7 +495,7 @@ export async function submitFormResponse(
       const formSnapshot = await tx.get(db.collection(COLLECTION).doc(formId));
       if (!formSnapshot.exists) throw new FormNotOpenError();
       const formData = formSnapshot.data() as Form;
-      const closesAt = anyTimestampToDate(formData.closes_at);
+      const closesAt = formDeadlineToDate(formData.closes_at);
       if (
         formData.status !== "open" ||
         (closesAt !== null && closesAt < new Date())

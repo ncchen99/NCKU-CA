@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { SectionHeading } from "@/components/ui/section-heading";
 import { getOpenForms } from "@/lib/firestore/forms";
-import { anyTimestampToDate } from "@/lib/datetime";
+import { formDeadlineToDate } from "@/lib/datetime";
 import { DocumentTextIcon, ArrowLongRightIcon } from "@heroicons/react/24/outline";
 import type { Form } from "@/types";
 
@@ -18,13 +18,14 @@ export async function FormPreviewSection({ preFetchedForms }: { preFetchedForms?
   }
 
   const forms = formsData.map((f) => {
-    const closesAt = anyTimestampToDate(f.closes_at);
+    const closesAt = formDeadlineToDate(f.closes_at);
     return {
       id: f.id,
       title: f.title,
       description: f.description || "",
       closesAt: closesAt
         ? closesAt.toLocaleDateString("zh-TW", {
+          timeZone: "Asia/Taipei",
           year: "numeric",
           month: "2-digit",
           day: "2-digit",

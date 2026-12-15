@@ -147,7 +147,10 @@ export function FormEditor({ formId, templateKey }: FormEditorProps) {
     setSaving(true);
     setSaveError(null);
     try {
-      const body = JSON.stringify(draftToRequestBody(draft));
+      const payload = draftToRequestBody(draft);
+      // 編輯既有表單時關掉截止時間，要明確告訴伺服器移除，否則舊的截止時間會留著
+      if (formId && !draft.closes_at) payload.closes_at = null;
+      const body = JSON.stringify(payload);
       if (formId) {
         await adminFetch(`/api/admin/forms/${formId}`, {
           method: "PUT",
