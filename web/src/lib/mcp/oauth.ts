@@ -48,7 +48,34 @@ const BLOCKED_SCHEMES = new Set([
   "ftp:",
   "ws:",
   "wss:",
+  // 會啟動作業系統內建程式的 scheme，曾被用來攻擊，不能當成回傳網址
+  "search-ms:",
+  "search:",
+  "shell:",
+  "mk:",
+  "its:",
+  "hcp:",
+  "res:",
+  "mhtml:",
+  "jar:",
+  "view-source:",
+  "intent:",
+  "smb:",
+  "nfs:",
+  "afp:",
+  "ssh:",
+  "sftp:",
+  "telnet:",
+  "ldap:",
+  "mailto:",
+  "tel:",
+  "sms:",
+  "itms-services:",
+  "chrome:",
+  "edge:",
 ]);
+/** ms-msdt:、ms-officecmd: 等 Windows 系統 scheme 一律拒絕 */
+const BLOCKED_SCHEME_PREFIXES = ["ms-", "x-apple-"];
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 export class OAuthError extends Error {
@@ -112,7 +139,9 @@ export function validateRedirectUri(uri: unknown): string | null {
   if (url.protocol === "http:") {
     return LOOPBACK_HOSTS.has(url.hostname) ? null : "http 只允許本機（localhost）";
   }
-  if (BLOCKED_SCHEMES.has(url.protocol)) return "不允許這種 redirect_uri";
+  if (BLOCKED_SCHEMES.has(url.protocol) || BLOCKED_SCHEME_PREFIXES.some((p) => url.protocol.startsWith(p))) {
+    return "不允許這種 redirect_uri";
+  }
   if (!/^[a-z][a-z0-9+.-]*:$/.test(url.protocol)) return "redirect_uri scheme 格式錯誤";
   return null;
 }
@@ -213,7 +242,7 @@ export function parseClientRegistration(body: unknown): ClientRegistrationInput 
   }
 
   const rawName = typeof data.client_name === "string" ? data.client_name.trim() : "";
-  const clientName = rawName.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 100) || "未命名的 AI 工具";
+  const clientName = rawName.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "").slice(0, 100) || "未命名的 AI 工具";
 
   let clientUri: string | null = null;
   if (typeof data.client_uri === "string" && data.client_uri.length <= 512) {
@@ -268,6 +297,8 @@ export async function getOAuthClient(clientId: unknown): Promise<OAuthClient | n
 export interface AuthorizeRequest {
   clientId: string;
   redirectUri: string;
+  /** 授權請求是否明確帶了 redirect_uri（決定換 token 時是否必須帶） */
+  redirectUriExplicit: boolean;
   codeChallenge: string;
   state: string | undefined;
   scopes: McpScope[];
@@ -279,7 +310,7 @@ export type AuthorizeValidation =
   /** client 或 redirect_uri 有問題：不能導回去，只能在頁面上顯示錯誤 */
   | { ok: false; kind: "fatal"; message: string }
   /** 其他錯誤：依規格導回 redirect_uri 並帶上 error */
-  | { ok: false; kind: "redirect"; redirectTo: string };
+  | { ok: false; kind: "redirect"; redirectTo: string; message: string };
 
 type ParamSource = Record<string, string | string[] | undefined>;
 
@@ -297,7 +328,8 @@ export async function validateAuthorizeRequest(
   if (!client) {
     return { ok: false, kind: "fatal", message: "找不到這個 AI 工具的註冊資料，請回到工具重新連線。" };
   }
-  const redirectUri = single(params, "redirect_uri") ?? (client.redirect_uris.length === 1 ? client.redirect_uris[0] : undefined);
+  const explicitRedirectUri = single(params, "redirect_uri");
+  const redirectUri = explicitRedirectUri ?? (client.redirect_uris.length === 1 ? client.redirect_uris[0] : undefined);
   if (!redirectUri || !redirectUriMatches(client.redirect_uris, redirectUri)) {
     return { ok: false, kind: "fatal", message: "回傳網址和工具註冊時不同，為了安全已停止。" };
   }
@@ -307,6 +339,7 @@ export async function validateAuthorizeRequest(
     ok: false,
     kind: "redirect",
     redirectTo: appendQuery(redirectUri, { error, error_description: description, state }),
+    message: description,
   });
 
   if (single(params, "response_type") !== "code") {
@@ -333,6 +366,7 @@ export async function validateAuthorizeRequest(
     request: {
       clientId: client.id,
       redirectUri,
+      redirectUriExplicit: explicitRedirectUri !== undefined,
       codeChallenge,
       state,
       scopes: parseScopeParam(single(params, "scope")),
@@ -354,6 +388,7 @@ export async function createAuthorizationCode(input: {
     .create({
       client_id: input.request.clientId,
       redirect_uri: input.request.redirectUri,
+      redirect_uri_explicit: input.request.redirectUriExplicit,
       code_challenge: input.request.codeChallenge,
       resource: input.request.resource,
       scopes: sortScopes(input.scopes),
@@ -469,7 +504,12 @@ export async function exchangeAuthorizationCode(input: {
   const expiresMs = code.expires_at instanceof Timestamp ? code.expires_at.toMillis() : 0;
   if (expiresMs <= nowMs) throw new OAuthError("invalid_grant", "authorization code expired");
   if (code.client_id !== input.clientId) throw new OAuthError("invalid_grant", "client_id mismatch");
-  if (typeof input.redirectUri === "string" && input.redirectUri !== code.redirect_uri) {
+  // OAuth 2.1：授權時有帶 redirect_uri，換 token 時就必須帶一樣的
+  const redirectRequired = code.redirect_uri_explicit !== false;
+  if (
+    (redirectRequired && typeof input.redirectUri !== "string") ||
+    (typeof input.redirectUri === "string" && input.redirectUri !== code.redirect_uri)
+  ) {
     throw new OAuthError("invalid_grant", "redirect_uri mismatch");
   }
   if (!verifyPkce(input.codeVerifier, String(code.code_challenge))) {
@@ -709,6 +749,7 @@ export function authorizationServerMetadata(origin: string) {
     token_endpoint_auth_methods_supported: ["none"],
     revocation_endpoint_auth_methods_supported: ["none"],
     scopes_supported: [...MCP_SCOPES],
+    authorization_response_iss_parameter_supported: true,
   };
 }
 

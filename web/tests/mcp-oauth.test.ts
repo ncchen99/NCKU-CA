@@ -33,6 +33,11 @@ test("redirect URIs: https, loopback http and app schemes only", () => {
   assert.notEqual(validateRedirectUri("https://user:pw@a.example/cb"), null);
   assert.notEqual(validateRedirectUri("not a url"), null);
   assert.notEqual(validateRedirectUri(42), null);
+  // 會啟動系統程式的 scheme
+  assert.notEqual(validateRedirectUri("ms-msdt:/id PCWDiagnostic"), null);
+  assert.notEqual(validateRedirectUri("search-ms:query=x"), null);
+  assert.notEqual(validateRedirectUri("ms-officecmd:abc"), null);
+  assert.notEqual(validateRedirectUri("smb://host/share"), null);
 });
 
 test("redirect URI matching is exact, except loopback ports", () => {
@@ -75,6 +80,11 @@ test("client registration validation", () => {
     OAuthError,
   );
   assert.throws(() => parseClientRegistration(null), OAuthError);
+  const spoofed = parseClientRegistration({
+    client_name: "Claude\u202e edoC\u200b",
+    redirect_uris: ["http://localhost:1/cb"],
+  });
+  assert.equal(spoofed.client_name, "Claude edoC");
 });
 
 test("token formats stay distinct", () => {
@@ -96,6 +106,7 @@ test("metadata points at this origin", () => {
   assert.equal(asm.issuer, "https://ca.example");
   assert.deepEqual(asm.code_challenge_methods_supported, ["S256"]);
   assert.deepEqual(asm.token_endpoint_auth_methods_supported, ["none"]);
+  assert.equal(asm.authorization_response_iss_parameter_supported, true);
 });
 
 test("appendQuery keeps existing query and skips undefined", () => {

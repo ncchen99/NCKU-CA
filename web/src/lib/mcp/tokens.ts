@@ -202,6 +202,7 @@ export async function authenticateMcpRequest(
     const data = snapshot.data() ?? {};
 
     let grantRef: FirebaseFirestore.DocumentReference | null = null;
+    let rateState = data.rate as McpRateState | null;
     if (isOAuth) {
       const grantId = typeof data.grant_id === "string" ? data.grant_id : "";
       if (!grantId) return { ok: false, status: 401, error: "MCP 金鑰無效" };
@@ -210,6 +211,8 @@ export async function authenticateMcpRequest(
       if (!grant.exists || grant.data()?.revoked_at) {
         return { ok: false, status: 401, error: "這個 AI 工具的授權已撤銷" };
       }
+      // OAuth 的頻率額度記在授權上，換發新 token 也不會重置
+      rateState = (grant.data()?.rate as McpRateState | null) ?? null;
     }
 
     if (data.revoked_at) return { ok: false, status: 401, error: "MCP 金鑰已撤銷" };
@@ -218,7 +221,7 @@ export async function authenticateMcpRequest(
       return { ok: false, status: 401, error: "MCP 金鑰已過期" };
     }
 
-    const decision = consumeMcpRate(data.rate as McpRateState | null, nowMs);
+    const decision = consumeMcpRate(rateState, nowMs);
     if (!decision.allowed) {
       return {
         ok: false,
@@ -228,11 +231,12 @@ export async function authenticateMcpRequest(
       };
     }
 
-    tx.update(ref, {
-      rate: decision.next,
-      last_used_at: FieldValue.serverTimestamp(),
-    });
-    if (grantRef) tx.update(grantRef, { last_used_at: FieldValue.serverTimestamp() });
+    if (grantRef) {
+      tx.update(ref, { last_used_at: FieldValue.serverTimestamp() });
+      tx.update(grantRef, { rate: decision.next, last_used_at: FieldValue.serverTimestamp() });
+    } else {
+      tx.update(ref, { rate: decision.next, last_used_at: FieldValue.serverTimestamp() });
+    }
 
     const record = toRecord(snapshot.id, data);
     return {

@@ -51,6 +51,8 @@ export async function POST(request: Request) {
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
+    // 沒有 Content-Length（chunked）時也在讀取中途擋下過大的請求
+    maxRequestBodySize: MAX_BODY_BYTES,
   });
 
   try {

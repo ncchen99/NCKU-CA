@@ -7,7 +7,7 @@ import { isMcpEnabled, originFromHeaders } from "@/lib/mcp/http";
 import { mcpResourceUrl, validateAuthorizeRequest } from "@/lib/mcp/oauth";
 import { MCP_SCOPES, MCP_SCOPE_DESCRIPTIONS } from "@/lib/mcp/scopes";
 import { verifyUserSession } from "@/lib/session-auth";
-import { ConsentForm } from "./consent-form";
+import { ConsentForm, type RedirectKind } from "./consent-form";
 
 export const dynamic = "force-dynamic";
 
@@ -40,14 +40,14 @@ function Notice({ title, children }: { title: string; children: React.ReactNode 
   );
 }
 
-function describeRedirect(uri: string): { label: string; local: boolean } {
+function describeRedirect(uri: string): { host: string; kind: RedirectKind } {
   try {
     const url = new URL(uri);
-    const local = url.protocol === "http:";
-    if (url.protocol === "https:" || local) return { label: url.host, local };
-    return { label: `${url.protocol}//（電腦上的應用程式）`, local: true };
+    if (url.protocol === "http:") return { host: url.host, kind: "loopback" };
+    if (url.protocol === "https:") return { host: url.host, kind: "web" };
+    return { host: url.protocol.replace(/:$/, ""), kind: "app" };
   } catch {
-    return { label: uri, local: false };
+    return { host: uri, kind: "web" };
   }
 }
 
@@ -62,9 +62,15 @@ export default async function OAuthAuthorizePage({
   const origin = originFromHeaders(await headers());
   const validation = await validateAuthorizeRequest(params, mcpResourceUrl(origin));
 
+  // 錯誤一律顯示在本站，不在使用者看到同意頁之前導到外部網址（避免被當成 open redirect）
   if (!validation.ok) {
-    if (validation.kind === "redirect") redirect(validation.redirectTo);
-    return <Notice title="無法授權">{validation.message}</Notice>;
+    return (
+      <Notice title="無法授權">
+        {validation.kind === "redirect"
+          ? `AI 工具送來的授權要求格式不正確（${validation.message}），請回到工具重新連線。`
+          : validation.message}
+      </Notice>
+    );
   }
 
   const passthrough: Record<string, string> = {};
@@ -93,8 +99,9 @@ export default async function OAuthAuthorizePage({
     <main className="mx-auto max-w-lg px-6 py-16">
       <ConsentForm
         clientName={validation.client.client_name}
-        redirectLabel={target.label}
-        redirectIsLocal={target.local}
+        redirectUri={validation.request.redirectUri}
+        redirectHost={target.host}
+        redirectKind={target.kind}
         adminEmail={admin.email}
         params={passthrough}
         requestedScopes={validation.request.scopes}

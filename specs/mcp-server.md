@@ -69,10 +69,13 @@
 
 - 只接受授權碼流程搭配 PKCE S256，不支援 implicit、密碼或 client credentials。
 - 回傳網址必須和註冊時完全一致（本機 `localhost`／`127.0.0.1` 可換埠，依 RFC 8252）。只允許 https、本機 http 和桌面 App 的自訂 scheme；`javascript:`、`data:` 等一律拒絕，也不允許帶 `#` 或帳密。
-- 回傳網址或 client 不對時，直接在本站顯示錯誤，不會導回去（避免變成 open redirect）。
+- 授權要求有任何錯誤，一律在本站顯示錯誤頁，不會在管理員看過同意頁之前導到外部網址（避免變成 open redirect）。會啟動系統程式的 scheme（`ms-*`、`search-ms:`、`smb:` 等）不能當回傳網址。
+- 同意頁只會預先勾選低風險權限；發布、刪除、讀取表單回覆一定要管理員自己勾。同意頁會顯示完整回傳網址，外部網站或 App 會加上提醒。
 - `resource` 參數若有帶，必須是本站的 `/api/mcp`（RFC 8707）。
 - 同意頁的 API（`/api/oauth/authorize`）需要管理員 cookie，並且受原本的同源（CSRF）檢查保護；頁面不能被別站嵌入（CSP `frame-ancestors 'none'`）。
 - Access token：`nckuca_mcpa_` 開頭，1 小時到期，Firestore 只存雜湊（`mcp_oauth_access_tokens`）。
+- 授權時有帶 `redirect_uri`，換 token 時就必須帶同一個。
+- 頻率限制記在授權上（每分鐘 60 次），換發 token 不會重置。
 - Refresh token：30 天到期，每次使用都換新；舊的 refresh token 被重複使用時，視為外洩，整個授權立即撤銷。只能縮小權限，不能擴大。
 - 一次授權最長 90 天，之後要重新登入同意。
 - 每次呼叫與每次換發都重新確認授權者仍是有效管理員，降級或停用後立即失效。
@@ -82,6 +85,20 @@
 新增的 Firestore collection（同樣只有 Admin SDK 能存取）：`mcp_oauth_clients`、`mcp_oauth_codes`、`mcp_oauth_grants`、`mcp_oauth_access_tokens`。稽核紀錄多了 `grant_id` 欄位。
 
 OAuth 不需要額外的環境變數或密鑰，只要 `MCP_ENABLED=true`。關掉時所有 OAuth 端點與 metadata 也一起回 404。
+
+## 安全審查（2026-12）
+
+另請一位沒寫這段程式的審查者檢查整個 MCP 與 OAuth 的改動，沒有高風險問題。已修正：同意頁預先勾選高風險權限、授權錯誤會先導到外部網址、OAuth 換發 token 會重置頻率限制、草稿權限在「讀取後剛好被發布」時可能改到公開內容（改成 transaction 內再檢查狀態）、換 token 時 `redirect_uri` 可省略、工具名稱可用不可見字元偽裝、chunked 請求繞過大小限制。
+
+尚未處理、需要判斷的事：
+
+- 動態註冊對所有人開放，任何人都能註冊工具並把連結傳給管理員（同意頁已有提醒，但無法完全避免釣魚）。
+- `/api/oauth/*` 沒有以 IP 為單位的頻率限制，`mcp_oauth_clients`、`mcp_oauth_codes` 也不會自動清除。建議在 Vercel Firewall 對 `/api/oauth/register` 加限流，並在 Firestore 對 `mcp_oauth_codes.expires_at` 設 TTL。
+- Refresh token 網路錯誤後重送會被當成重複使用而撤銷整個授權（安全優先的取捨）。
+- 管理員降級後再升回來，他之前的金鑰與授權會恢復有效。
+- 「上傳圖片」不算高風險，但上傳後圖片會直接出現在公開的 R2 網址。
+- 「讀取表單回覆」會回傳完整回覆（最多 500 筆），不能只選部分欄位。
+- 任何管理員都能看到並撤銷其他管理員的金鑰與授權。
 
 ## 稽核
 

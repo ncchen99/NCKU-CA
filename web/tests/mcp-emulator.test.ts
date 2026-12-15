@@ -223,6 +223,18 @@ test("MCP tokens and tool permissions against the emulators", { skip: !hasEmulat
       /invalid or already used/,
     );
 
+    // 授權時帶了 redirect_uri，換 token 時就一定要帶
+    const codeNoRedirect = await issueCode();
+    await assert.rejects(
+      oauth.exchangeAuthorizationCode({
+        code: codeNoRedirect,
+        clientId: client.client_id,
+        redirectUri: undefined,
+        codeVerifier: verifier,
+      }),
+      /redirect_uri/,
+    );
+
     const code2 = await issueCode();
     const tokens1 = await oauth.exchangeAuthorizationCode({
       code: code2,

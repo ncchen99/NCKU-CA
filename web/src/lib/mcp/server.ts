@@ -6,8 +6,6 @@ import { getAdminDb } from "@/lib/firebase-admin";
 import {
   createForm,
   createPost,
-  deleteForm,
-  deletePost,
   getAllClubs,
   getAllForms,
   getAllPosts,
@@ -143,6 +141,28 @@ type ToolHandler<A> = (args: A) => Promise<{ data: unknown; targetId?: string | 
  * 依金鑰權限建立 MCP server。沒有權限的工具不註冊（agent 看不到），
  * 每個工具內部仍會再檢查一次權限與資料狀態。
  */
+/**
+ * 在 transaction 內再確認一次狀態沒變才寫入。
+ * 避免代理人讀取時還是草稿、管理員剛好在寫入前發布，草稿權限就改到已公開的內容。
+ */
+async function writeIfStatusUnchanged(
+  collection: "posts" | "forms",
+  id: string,
+  expectedStatus: string,
+  write: (tx: FirebaseFirestore.Transaction, ref: FirebaseFirestore.DocumentReference) => void,
+): Promise<void> {
+  const db = getAdminDb();
+  const ref = db.collection(collection).doc(id);
+  await db.runTransaction(async (tx) => {
+    const snapshot = await tx.get(ref);
+    if (!snapshot.exists) throw new ToolInputError("找不到這筆資料");
+    if (snapshot.data()?.status !== expectedStatus) {
+      throw new ToolInputError("狀態剛被其他人改變，請重新讀取後再試");
+    }
+    write(tx, ref);
+  });
+}
+
 export function buildMcpServer(context: McpAuthContext): McpServer {
   const server = new McpServer(
     { name: "nckuca-admin", version: "1.0.0" },
@@ -493,7 +513,9 @@ export function buildMcpServer(context: McpAuthContext): McpServer {
           await assertSlugAvailable(update.slug, post_id);
         }
 
-        await updatePost(post_id, update);
+        await writeIfStatusUnchanged("posts", post_id, previous.status, (tx, ref) =>
+          tx.update(ref, { ...update, updated_at: FieldValue.serverTimestamp() }),
+        );
         revalidatePostPaths(previous, {
           slug: update.slug ?? previous.slug,
           category: update.category ?? previous.category,
@@ -556,7 +578,7 @@ export function buildMcpServer(context: McpAuthContext): McpServer {
         if (!previous) throw new ToolInputError("找不到這篇文章");
         enforce(canDeletePost(scopes, previous.status));
         if (previous.slug !== confirm_slug) throw new ToolInputError("confirm_slug 與文章不符，未刪除");
-        await deletePost(post_id);
+        await writeIfStatusUnchanged("posts", post_id, previous.status, (tx, ref) => tx.delete(ref));
         revalidatePostPaths(previous, undefined);
         return { data: { id: post_id, deleted: true }, targetId: post_id };
       }),
@@ -647,7 +669,7 @@ export function buildMcpServer(context: McpAuthContext): McpServer {
         else if (closes_at !== undefined) update.closes_at = closes_at;
         if (Object.keys(update).length === 0) throw new ToolInputError("沒有要修改的欄位");
 
-        await updateForm(form_id, update as Partial<Form>);
+        await writeIfStatusUnchanged("forms", form_id, previous.status, (tx, ref) => tx.update(ref, update));
         revalidateFormPaths(form_id);
         return { data: { id: form_id, updated: Object.keys(update) }, targetId: form_id };
       }),
@@ -700,7 +722,7 @@ export function buildMcpServer(context: McpAuthContext): McpServer {
         if (previous.title.trim() !== confirm_title.trim()) {
           throw new ToolInputError("confirm_title 與表單名稱不符，未刪除");
         }
-        await deleteForm(form_id);
+        await writeIfStatusUnchanged("forms", form_id, previous.status, (tx, ref) => tx.delete(ref));
         revalidateFormPaths(form_id);
         return { data: { id: form_id, deleted: true }, targetId: form_id };
       }),
