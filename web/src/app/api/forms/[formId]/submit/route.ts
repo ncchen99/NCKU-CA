@@ -11,7 +11,7 @@ import {
   InvalidFormAnswersError,
   validateAndSanitizeFormAnswers,
 } from "@/lib/form-response-validation";
-import { anyTimestampToDate } from "@/lib/datetime";
+import { formDeadlineToDate } from "@/lib/datetime";
 
 export async function POST(
   request: Request,
@@ -38,7 +38,7 @@ export async function POST(
       return Response.json({ error: "查無此表單" }, { status: 404 });
     }
 
-    const closesAt = anyTimestampToDate(form.closes_at);
+    const closesAt = formDeadlineToDate(form.closes_at);
     const isClosed = form.status !== "open" || (closesAt && closesAt < new Date());
 
     if (isClosed) {

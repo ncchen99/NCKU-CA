@@ -30,7 +30,8 @@ test("draftToRequestBody 送出的格式和原本的彈出視窗相同", () => {
     amount: 500,
     binding_mode: "linked_to_response",
   });
-  assert.equal(body.closes_at, "2026-12-20T10:00");
+  // 輸入框是台灣時間，送出時帶上 +08:00，和 AI 代理人寫入的格式一致
+  assert.equal(body.closes_at, "2026-12-20T10:00:00+08:00");
   const fields = body.fields as { id: string; order: number }[];
   assert.deepEqual(fields.map((f) => [f.id, f.order]), [["a", 0], ["b", 1]]);
 });
@@ -69,12 +70,18 @@ test("套用模板時題目依序編號、標題留空", () => {
   assert.deepEqual(draft.fields.map((f) => f.order), tpl.fields.map((_, i) => i));
 });
 
-test("截止時間不論是伺服器格式或用戶端 Timestamp 都讀得出來", () => {
+test("截止時間一律用台灣時間顯示，各種存法都讀得懂", () => {
+  // 2026-12-31 23:59 台灣時間 = 15:59 UTC
   const instant = Date.UTC(2026, 11, 31, 15, 59) / 1000;
-  assert.equal(closesAtToInput({ _seconds: instant, _nanoseconds: 0 }), "2026-12-31T15:59");
-  assert.equal(closesAtToInput({ seconds: instant, nanoseconds: 0 }), "2026-12-31T15:59");
-  assert.equal(closesAtToInput("2026-12-31T15:59"), "2026-12-31T15:59");
+  assert.equal(closesAtToInput({ _seconds: instant, _nanoseconds: 0 }), "2026-12-31T23:59");
+  assert.equal(closesAtToInput({ seconds: instant, nanoseconds: 0 }), "2026-12-31T23:59");
+  assert.equal(closesAtToInput("2026-12-31T23:59:00+08:00"), "2026-12-31T23:59");
+  assert.equal(closesAtToInput("2026-12-31T15:59:00.000Z"), "2026-12-31T23:59");
+  // 早期後台存的沒有時區字串，當時輸入的就是台灣時間
+  assert.equal(closesAtToInput("2026-12-31T23:59"), "2026-12-31T23:59");
   assert.equal(closesAtToInput(undefined), "");
+  // 跨日也正確
+  assert.equal(closesAtToInput("2027-01-01T07:30:00Z"), "2027-01-01T15:30");
 });
 
 test("保證金的退款說明存回去時保留", () => {

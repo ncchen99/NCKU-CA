@@ -1,4 +1,4 @@
-import { anyTimestampToDate } from "@/lib/datetime";
+import { anyTimestampToDate, formDeadlineToDate } from "@/lib/datetime";
 import { getForm, getMyFormResponses } from "@/lib/firestore";
 import { verifyUserSession } from "@/lib/session-auth";
 
@@ -23,7 +23,7 @@ export async function GET() {
       {
         items: responses.map((response) => {
           const form = formsById.get(response.form_id);
-          const closesAt = anyTimestampToDate(form?.closes_at);
+          const closesAt = formDeadlineToDate(form?.closes_at);
           return {
             response_id: response.response_id,
             form_id: response.form_id,

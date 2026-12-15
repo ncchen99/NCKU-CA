@@ -1,4 +1,9 @@
 import type { FormField } from "@/types";
+import {
+  formDeadlineToDate,
+  taipeiDateTimeInputToIso,
+  toTaipeiDateTimeInput,
+} from "@/lib/datetime";
 import type { FormTemplate } from "@/lib/form-templates";
 
 /**
@@ -77,26 +82,7 @@ export function draftFromTemplate(template: FormTemplate): FormDraft {
 }
 
 export function closesAtToInput(ts: unknown): string {
-  if (!ts) return "";
-  if (typeof ts === "string") {
-    const d = new Date(ts);
-    if (isNaN(d.getTime())) return "";
-    return d.toISOString().slice(0, 16);
-  }
-  if (typeof ts === "object" && ts !== null) {
-    // 伺服器 API 回傳的是 { _seconds }，用戶端 Firestore 直接讀到的是 Timestamp（{ seconds }）
-    const raw = ts as { _seconds?: unknown; seconds?: unknown };
-    const seconds =
-      typeof raw._seconds === "number"
-        ? raw._seconds
-        : typeof raw.seconds === "number"
-          ? raw.seconds
-          : null;
-    if (seconds !== null) {
-      return new Date(seconds * 1000).toISOString().slice(0, 16);
-    }
-  }
-  return "";
+  return toTaipeiDateTimeInput(formDeadlineToDate(ts));
 }
 
 /** 把從 Firestore 讀到的表單轉成編輯草稿 */
@@ -159,6 +145,6 @@ export function draftToRequestBody(draft: FormDraft): Record<string, unknown> {
         : {}),
     },
     fields: cleanFields,
-    ...(draft.closes_at ? { closes_at: draft.closes_at } : {}),
+    ...(draft.closes_at ? { closes_at: taipeiDateTimeInputToIso(draft.closes_at) } : {}),
   };
 }

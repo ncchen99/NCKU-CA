@@ -131,7 +131,7 @@ export function FormSettingsPanel({
 
         <SettingRow
           title="截止時間"
-          description="時間到就自動停止收件"
+          description="時間到就自動停止收件（台灣時間）"
           control={
             <Toggle
               label="設定截止時間"

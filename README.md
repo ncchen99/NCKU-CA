@@ -686,6 +686,27 @@ npm run search:zh-fold-map
 python scripts/scrape_ncku_clubs.py
 ```
 
+### 12.1 用 Firebase Emulator 在本機測試（不碰正式資料）
+
+需要 Java（emulator 用），第一次跑瀏覽器測試前先 `npx playwright install chromium`。
+以下指令都在 `web/` 執行，會自動啟動 Auth / Firestore emulator，跑完就關掉。
+
+```bash
+# 權限規則（firebase/firestore.rules）：未登入、一般社員、被降級的管理員、管理員各能讀寫什麼
+npm run test:rules
+
+# 全部單元測試，連同需要 emulator 的表單送出測試
+npm run test:emulator
+
+# 瀏覽器端到端測試：寫入測試資料、啟動 next dev（port 3100），用 Chromium 實際點過後台表單
+npm run test:e2e
+```
+
+- 測試資料在 `web/tests/emulator/seed.ts`：管理員、一般社員、被降級的管理員，以及幾種舊表單（舊後台、AI 代理人建立、已關閉、草稿）。帳號密碼都是 `emulator-only-password`。
+- 想自己開瀏覽器看：一個終端機跑 `npm run emulators`，另一個跑 `npm run seed:emulator`，再用 `NEXT_PUBLIC_USE_EMULATORS=1` 加上 `playwright.config.ts` 裡 webServer 的那組環境變數啟動 `npm run dev`。
+- 端到端測試的伺服器固定用 UTC、瀏覽器用紐約時區，確認截止時間不論在哪都以台灣時間顯示。
+- `NEXT_PUBLIC_USE_EMULATORS` 只在開發模式生效，正式建置一律連正式 Firebase。
+
 ---
 
 ## 13. 文件維護建議
