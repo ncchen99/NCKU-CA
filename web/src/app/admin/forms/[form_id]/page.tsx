@@ -8,6 +8,7 @@ import {
     ArrowLeftIcon,
     ArrowDownTrayIcon,
     EyeIcon,
+    PencilSquareIcon,
 } from "@heroicons/react/24/outline";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -405,21 +406,30 @@ export default function AdminFormPreviewAndResponsesPage() {
                 }
                 action={
                     form ? (
-                        <Button
-                            variant="ghost"
-                            disabled={responses.length === 0}
-                            onClick={() => {
-                                if (responses.length === 0) {
-                                    toast("目前沒有可匯出的回覆", "error");
-                                    return;
-                                }
-                                exportCSV(form, responses);
-                                toast("CSV 已下載", "success");
-                            }}
-                        >
-                            <ArrowDownTrayIcon className="h-4 w-4" />
-                            匯出 CSV
-                        </Button>
+                        <>
+                            <Link
+                                href={`/admin/forms/${form.id}/edit`}
+                                className="inline-flex h-[36px] items-center gap-1.5 rounded-full border border-border bg-white px-4 text-sm font-[450] text-neutral-700 transition-colors hover:bg-neutral-50"
+                            >
+                                <PencilSquareIcon className="h-4 w-4" />
+                                編輯表單
+                            </Link>
+                            <Button
+                                variant="ghost"
+                                disabled={responses.length === 0}
+                                onClick={() => {
+                                    if (responses.length === 0) {
+                                        toast("目前沒有可匯出的回覆", "error");
+                                        return;
+                                    }
+                                    exportCSV(form, responses);
+                                    toast("CSV 已下載", "success");
+                                }}
+                            >
+                                <ArrowDownTrayIcon className="h-4 w-4" />
+                                匯出 CSV
+                            </Button>
+                        </>
                     ) : undefined
                 }
             />
