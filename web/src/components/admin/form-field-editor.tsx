@@ -28,6 +28,7 @@ import {
   replaceField,
   sortFields,
 } from "@/lib/form-builder";
+import { NO_CLUB_ID, NO_CLUB_LABEL } from "@/lib/club-name";
 
 /* ─── Constants ─── */
 
@@ -396,6 +397,20 @@ function ActiveCard({
     value: f.id,
     label: `${number}. ${questionTitle(f)}`,
   }));
+  // 可以直接從清單挑答案的題目：選擇題用選項，社團選擇用「無」
+  const depValueChoices: string[] | null = depTarget
+    ? depTarget.type === "club_picker"
+      ? [NO_CLUB_ID]
+      : depTarget.options?.length
+        ? depTarget.options
+        : null
+    : null;
+  const depCurrentValue = String(field.depends_on?.value ?? "");
+  const choiceLabel = (v: string) =>
+    depTarget?.type === "club_picker" && v === NO_CLUB_ID
+      ? `${NO_CLUB_LABEL}（不在社團名單中）`
+      : v;
+
   if (field.depends_on && !depTarget && field.depends_on.field_id) {
     depFieldOptions.push({
       value: field.depends_on.field_id,
@@ -420,14 +435,15 @@ function ActiveCard({
             className={`block w-full flex-1 rounded-t-md border-0 border-b-2 border-neutral-200 bg-neutral-50 px-3 py-3 text-neutral-950 outline-none transition-colors placeholder:text-neutral-400 focus:border-primary ${isSection ? "text-[16px] font-semibold" : "text-[15px]"}`}
           />
           {!isSection && (
-            <AppSelect
-              value={field.type}
-              onChange={(v) =>
-                onUpdate(changeFieldType(field, v as FormFieldType["type"]))
-              }
-              options={QUESTION_TYPES}
-              className="sm:w-52"
-            />
+            <div className="shrink-0 sm:w-52">
+              <AppSelect
+                value={field.type}
+                onChange={(v) =>
+                  onUpdate(changeFieldType(field, v as FormFieldType["type"]))
+                }
+                options={QUESTION_TYPES}
+              />
+            </div>
           )}
         </div>
 
@@ -513,13 +529,14 @@ function ActiveCard({
                 onRemove={() => onToggleExtra("prefill")}
               >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                  <AppSelect
-                    value={field.default_from_user ?? ""}
-                    onChange={(v) => patch({ default_from_user: v || undefined })}
-                    options={PREFILL_OPTIONS}
-                    placeholder="選擇要帶入的資料"
-                    className="sm:w-56"
-                  />
+                  <div className="sm:w-56">
+                    <AppSelect
+                      value={field.default_from_user ?? ""}
+                      onChange={(v) => patch({ default_from_user: v || undefined })}
+                      options={PREFILL_OPTIONS}
+                      placeholder="選擇要帶入的資料"
+                    />
+                  </div>
                   <label className="flex items-center gap-2 text-[13px] text-neutral-700">
                     <input
                       type="checkbox"
@@ -615,63 +632,67 @@ function ActiveCard({
                 title={EXTRA_LABELS.logic.label}
                 onRemove={() => onToggleExtra("logic")}
               >
-                <div className="flex flex-wrap items-center gap-2 text-[13px] text-neutral-700">
-                  <span>當</span>
-                  <AppSelect
-                    value={field.depends_on.field_id}
-                    onChange={(v) => updateDep({ field_id: v, value: "" })}
-                    options={depFieldOptions}
-                    placeholder="選擇題目"
-                    className="min-w-[180px] flex-1"
-                  />
-                  <AppSelect
-                    value={field.depends_on.operator}
-                    onChange={(v) =>
-                      updateDep({ operator: v as DependsOn["operator"] })
-                    }
-                    options={OPERATOR_OPTIONS}
-                    className="w-28"
-                  />
-                  {depNeedsValue &&
-                    (depTarget?.options?.length ? (
+                <div className="space-y-2 text-[13px] text-neutral-700">
+                  <div className="flex items-center gap-2">
+                    <span className="w-6 shrink-0">當</span>
+                    <div className="min-w-0 flex-1">
                       <AppSelect
-                        value={String(field.depends_on.value ?? "")}
-                        onChange={(v) => updateDep({ value: v })}
+                        value={field.depends_on.field_id}
+                        onChange={(v) => updateDep({ field_id: v, value: "" })}
+                        options={depFieldOptions}
+                        placeholder="選擇題目"
+                      />
+                    </div>
+                    <div className="w-32 shrink-0">
+                      <AppSelect
+                        value={field.depends_on.operator}
+                        onChange={(v) =>
+                          updateDep({ operator: v as DependsOn["operator"] })
+                        }
+                        options={OPERATOR_OPTIONS}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="w-6 shrink-0" />
+                    {depNeedsValue && (
+                      <div className="min-w-0 flex-1">
+                        {depValueChoices ? (
+                          <AppSelect
+                            value={depCurrentValue}
+                            onChange={(v) => updateDep({ value: v })}
+                            options={[
+                              ...depValueChoices.map((o) => ({ value: o, label: choiceLabel(o) })),
+                              ...(depCurrentValue && !depValueChoices.includes(depCurrentValue)
+                                ? [{ value: depCurrentValue, label: depCurrentValue }]
+                                : []),
+                            ]}
+                            placeholder="選擇答案"
+                          />
+                        ) : (
+                          <input
+                            type="text"
+                            className={inputBase}
+                            value={depCurrentValue}
+                            onChange={(e) => updateDep({ value: e.target.value })}
+                            placeholder="答案"
+                          />
+                        )}
+                      </div>
+                    )}
+                    <span className="shrink-0">時</span>
+                    <div className="w-32 shrink-0">
+                      <AppSelect
+                        value={field.depends_on.action}
+                        onChange={(v) => updateDep({ action: v as DependsOn["action"] })}
                         options={[
-                          ...depTarget.options.map((o) => ({ value: o, label: o })),
-                          ...(field.depends_on.value &&
-                          !depTarget.options.includes(String(field.depends_on.value))
-                            ? [
-                                {
-                                  value: String(field.depends_on.value),
-                                  label: String(field.depends_on.value),
-                                },
-                              ]
-                            : []),
+                          { value: "show", label: "才顯示" },
+                          { value: "hide", label: "隱藏" },
                         ]}
-                        placeholder="選擇答案"
-                        className="min-w-[140px] flex-1"
                       />
-                    ) : (
-                      <input
-                        type="text"
-                        className={`${inputBase} min-w-[140px] flex-1`}
-                        value={String(field.depends_on.value ?? "")}
-                        onChange={(e) => updateDep({ value: e.target.value })}
-                        placeholder="答案"
-                      />
-                    ))}
-                  <span>時</span>
-                  <AppSelect
-                    value={field.depends_on.action}
-                    onChange={(v) => updateDep({ action: v as DependsOn["action"] })}
-                    options={[
-                      { value: "show", label: "才顯示" },
-                      { value: "hide", label: "隱藏" },
-                    ]}
-                    className="w-28"
-                  />
-                  <span>這一題</span>
+                    </div>
+                    <span className="shrink-0">這一題</span>
+                  </div>
                 </div>
               </ExtraBlock>
             )}
