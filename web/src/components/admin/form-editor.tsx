@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeftIcon, EyeIcon } from "@heroicons/react/24/outline";
+import { EyeIcon } from "@heroicons/react/24/outline";
+import { ChevronRightIcon } from "@heroicons/react/20/solid";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -193,19 +194,18 @@ export function FormEditor({ formId, templateKey }: FormEditorProps) {
 
   return (
     <>
-      {/* ── 固定在上方的工具列 ── */}
-      <div className="sticky top-0 z-30 -mx-8 -mt-8 mb-6 border-b border-border bg-white/95 px-8 backdrop-blur">
+      {/* ── 固定在上方的工具列：貼齊內容區左右邊緣，左側用麵包屑標示位置 ── */}
+      <div className="sticky top-0 z-30 border-b border-border bg-white/95 px-8 backdrop-blur">
         <div className="flex items-center gap-4 pt-3">
-          <Link
-            href={LIST_HREF}
-            className="group inline-flex shrink-0 items-center gap-1.5 text-[13px] font-medium text-neutral-500 transition-colors hover:text-primary"
-          >
-            <ArrowLeftIcon className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
-            表單管理
-          </Link>
-          <span className="h-4 w-px shrink-0 bg-border" />
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <h1 className="truncate text-[15px] font-semibold text-neutral-950">
+          <nav aria-label="目前位置" className="flex min-w-0 flex-1 items-center gap-1.5">
+            <Link
+              href={LIST_HREF}
+              className="shrink-0 rounded-md px-1.5 py-1 -ml-1.5 text-[14px] font-medium text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+            >
+              表單管理
+            </Link>
+            <ChevronRightIcon className="h-4 w-4 shrink-0 text-neutral-300" aria-hidden="true" />
+            <h1 className="truncate text-[15px] font-semibold text-neutral-950" aria-current="page">
               {draft.title.trim() || (isNew ? "新表單" : "未命名表單")}
             </h1>
             {!loading && !loadError && (
@@ -214,7 +214,7 @@ export function FormEditor({ formId, templateKey }: FormEditorProps) {
             {dirty && (
               <span className="shrink-0 text-[12px] text-neutral-400">尚未儲存</span>
             )}
-          </div>
+          </nav>
           <div className="flex shrink-0 items-center gap-2">
             {formId && (
               <Link
@@ -261,6 +261,7 @@ export function FormEditor({ formId, templateKey }: FormEditorProps) {
         </div>
       </div>
 
+      <div className="px-8 pt-6">
       {loading ? (
         <div className="flex min-h-[300px] items-center justify-center">
           <AdminSpinnerLoading message="正在載入表單..." />
@@ -321,6 +322,7 @@ export function FormEditor({ formId, templateKey }: FormEditorProps) {
           )}
         </div>
       )}
+      </div>
 
       <ConfirmDialog
         open={pendingHref !== null}

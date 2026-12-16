@@ -1,3 +1,4 @@
+import { AdminMain } from "@/components/admin/admin-main";
 import { AdminSidebar } from "@/components/admin/sidebar";
 import { verifyAdmin } from "@/lib/admin-auth";
 import { redirect } from "next/navigation";
@@ -21,9 +22,7 @@ export default async function AdminLayout({
   return (
     <div className="flex min-h-screen bg-neutral-50">
       <AdminSidebar />
-      <main className="ml-60 min-w-0 flex-1 relative">
-        <div className="mx-auto max-w-[1200px] px-8 py-8">{children}</div>
-      </main>
+      <AdminMain>{children}</AdminMain>
     </div>
   );
 }
